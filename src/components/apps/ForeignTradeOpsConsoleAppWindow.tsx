@@ -30,6 +30,7 @@ import {
   workflowStages,
   type ApprovalRule,
   type ExecutionMode,
+  type Recipe,
 } from "@/lib/foreign-trade-workflows";
 import { listStageControlActions } from "@/lib/foreign-trade-control-actions";
 import {
@@ -242,6 +243,30 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     showToast("已生成审批待办", "ok");
   };
 
+  const createRecipeTask = (recipe: Recipe) => {
+    createTask({
+      name: `外贸执行预演：${recipe.title}`,
+      status: "queued",
+      detail: [
+        "# 外贸执行预演任务",
+        `Recipe：${recipe.title}`,
+        `工作目录：${recipe.cwd}`,
+        `命令：cd "${recipe.cwd}" && ${recipe.command}`,
+        `读取：${recipe.reads.join(", ")}`,
+        `写入：${recipe.writes.join(", ")}`,
+        recipe.safeToRunAutomatically
+          ? "边界：可作为本地安全动作排队，但仍由人工决定何时运行。"
+          : "边界：仅生成预演任务，命令执行前必须人工复核。",
+      ].join("\n"),
+      workflowScenarioId: "foreign-trade:recipe-readiness",
+      workflowStageId: `recipe:${recipe.id}`,
+      workflowSource: "foreign-trade-ops",
+      workflowNextStep: `执行预演：${recipe.title}`,
+      workflowTriggerType: "manual",
+    });
+    showToast("已生成执行预演任务", "ok");
+  };
+
   const copyText = (text: string, successMessage = "已复制到剪贴板") => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
       showToast("复制失败（浏览器权限）", "error");
@@ -342,7 +367,9 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
           {activeTab === "overview" ? <WorkflowOverview /> : null}
           {activeTab === "projects" ? <ProjectMap projectHealthById={projectHealthById} /> : null}
           {activeTab === "playbooks" ? <Playbooks /> : null}
-          {activeTab === "recipes" ? <Recipes /> : null}
+          {activeTab === "recipes" ? (
+            <Recipes onCopyText={copyText} onCreateRecipeTask={createRecipeTask} />
+          ) : null}
           {activeTab === "approvals" ? <Approvals onCreateApprovalTask={createApprovalTask} /> : null}
           {activeTab === "artifacts" ? <Artifacts /> : null}
         </main>
@@ -896,16 +923,42 @@ function Playbooks() {
   );
 }
 
-function Recipes() {
+function Recipes({
+  onCopyText,
+  onCreateRecipeTask,
+}: {
+  onCopyText: (text: string, successMessage?: string) => void;
+  onCreateRecipeTask: (recipe: Recipe) => void;
+}) {
   return (
     <section className="grid gap-4">
       {recipes.map((recipe) => (
         <article key={recipe.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
-          <div className="flex items-start gap-3">
-            <PlaySquare className="mt-1 h-5 w-5 text-cyan-200" />
-            <div>
-              <h3 className="text-base font-semibold text-white">{recipe.title}</h3>
-              <p className="mt-1 break-all font-mono text-xs text-slate-400">{recipe.cwd}</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 gap-3">
+              <PlaySquare className="mt-1 h-5 w-5 shrink-0 text-cyan-200" />
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold text-white">{recipe.title}</h3>
+                <p className="mt-1 break-all font-mono text-xs text-slate-400">{recipe.cwd}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onCopyText(`cd "${recipe.cwd}" && ${recipe.command}`, "已复制执行命令")}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+              >
+                <Clipboard className="h-4 w-4" />
+                复制执行命令
+              </button>
+              <button
+                type="button"
+                onClick={() => onCreateRecipeTask(recipe)}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-sm text-cyan-100 transition hover:bg-cyan-300/15"
+              >
+                <PlaySquare className="h-4 w-4" />
+                生成执行预演任务
+              </button>
             </div>
           </div>
           <pre className="mt-3 overflow-auto rounded-md border border-white/10 bg-slate-950 p-3 text-sm text-cyan-100">

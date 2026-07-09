@@ -210,6 +210,44 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     });
   });
 
+  it("creates recipe rehearsal tasks without running cross-project commands", () => {
+    workflowRunMocks.createTask.mockClear();
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Recipes" }));
+    const osintRecipe =
+      screen
+        .getByRole("heading", { name: "运行情报官验证脚本" })
+        .closest("article") ?? null;
+
+    expect(osintRecipe).not.toBeNull();
+    const recipeActions = within(osintRecipe as HTMLElement);
+    fireEvent.click(recipeActions.getByRole("button", { name: "复制执行命令" }));
+    expect(writeText).toHaveBeenLastCalledWith(
+      'cd "/Volumes/MacSSD/项目开发/情报官/osint-agent-network" && bash scripts/verify.sh',
+    );
+
+    fireEvent.click(recipeActions.getByRole("button", { name: "生成执行预演任务" }));
+    expect(workflowRunMocks.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "外贸执行预演：运行情报官验证脚本",
+        status: "queued",
+        workflowSource: "foreign-trade-ops",
+        workflowScenarioId: "foreign-trade:recipe-readiness",
+        workflowStageId: "recipe:verify-osint",
+        workflowNextStep: "执行预演：运行情报官验证脚本",
+        workflowTriggerType: "manual",
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("已生成执行预演任务");
+  });
+
   it("shows project health returned by the local inspection API", async () => {
     vi.stubGlobal(
       "fetch",
