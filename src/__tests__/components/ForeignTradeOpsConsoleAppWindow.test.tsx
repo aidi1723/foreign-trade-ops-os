@@ -248,6 +248,42 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(screen.getByRole("status")).toHaveTextContent("已生成执行预演任务");
   });
 
+  it("creates artifact registration tasks without modifying files", () => {
+    workflowRunMocks.createTask.mockClear();
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    const intelligenceArtifact =
+      screen
+        .getByRole("heading", { name: "客户背调报告" })
+        .closest("article") ?? null;
+
+    expect(intelligenceArtifact).not.toBeNull();
+    const artifactActions = within(intelligenceArtifact as HTMLElement);
+    fireEvent.click(artifactActions.getByRole("button", { name: "复制路径规则" }));
+    expect(writeText).toHaveBeenLastCalledWith("reports/*.md");
+
+    fireEvent.click(artifactActions.getByRole("button", { name: "生成产物登记任务" }));
+    expect(workflowRunMocks.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "外贸产物登记：客户背调报告",
+        status: "queued",
+        workflowSource: "foreign-trade-ops",
+        workflowScenarioId: "foreign-trade:artifact-registry",
+        workflowStageId: "artifact:intelligence-report",
+        workflowNextStep: "登记产物：客户背调报告",
+        workflowTriggerType: "manual",
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("已生成产物登记任务");
+  });
+
   it("shows project health returned by the local inspection API", async () => {
     vi.stubGlobal(
       "fetch",

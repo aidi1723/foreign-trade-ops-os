@@ -29,6 +29,7 @@ import {
   recipes,
   workflowStages,
   type ApprovalRule,
+  type ArtifactType,
   type ExecutionMode,
   type Recipe,
 } from "@/lib/foreign-trade-workflows";
@@ -267,6 +268,27 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     showToast("已生成执行预演任务", "ok");
   };
 
+  const createArtifactTask = (artifact: ArtifactType) => {
+    createTask({
+      name: `外贸产物登记：${artifact.label}`,
+      status: "queued",
+      detail: [
+        "# 外贸产物登记任务",
+        `产物：${artifact.label}`,
+        `负责模块：${artifact.ownerModule}`,
+        `路径规则：${artifact.expectedPathPattern}`,
+        `复用动作：${artifact.reuseAction}`,
+        "边界：这里只登记产物要求和回看入口，不移动、删除、覆盖任何真实文件。",
+      ].join("\n"),
+      workflowScenarioId: "foreign-trade:artifact-registry",
+      workflowStageId: `artifact:${artifact.id}`,
+      workflowSource: "foreign-trade-ops",
+      workflowNextStep: `登记产物：${artifact.label}`,
+      workflowTriggerType: "manual",
+    });
+    showToast("已生成产物登记任务", "ok");
+  };
+
   const copyText = (text: string, successMessage = "已复制到剪贴板") => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
       showToast("复制失败（浏览器权限）", "error");
@@ -371,7 +393,9 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
             <Recipes onCopyText={copyText} onCreateRecipeTask={createRecipeTask} />
           ) : null}
           {activeTab === "approvals" ? <Approvals onCreateApprovalTask={createApprovalTask} /> : null}
-          {activeTab === "artifacts" ? <Artifacts /> : null}
+          {activeTab === "artifacts" ? (
+            <Artifacts onCopyText={copyText} onCreateArtifactTask={createArtifactTask} />
+          ) : null}
         </main>
       </div>
     </AppWindowShell>
@@ -1002,16 +1026,42 @@ function Approvals({ onCreateApprovalTask }: { onCreateApprovalTask: (rule: Appr
   );
 }
 
-function Artifacts() {
+function Artifacts({
+  onCopyText,
+  onCreateArtifactTask,
+}: {
+  onCopyText: (text: string, successMessage?: string) => void;
+  onCreateArtifactTask: (artifact: ArtifactType) => void;
+}) {
   return (
     <section className="grid gap-4 md:grid-cols-2">
       {artifactTypes.map((artifact) => (
         <article key={artifact.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
-          <div className="flex items-start gap-3">
-            <Archive className="mt-1 h-5 w-5 text-cyan-200" />
-            <div>
-              <h3 className="text-base font-semibold text-white">{artifact.label}</h3>
-              <p className="mt-1 text-sm text-slate-300">{artifact.ownerModule}</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 gap-3">
+              <Archive className="mt-1 h-5 w-5 shrink-0 text-cyan-200" />
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold text-white">{artifact.label}</h3>
+                <p className="mt-1 text-sm text-slate-300">{artifact.ownerModule}</p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => onCopyText(artifact.expectedPathPattern, "已复制路径规则")}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+              >
+                <Clipboard className="h-4 w-4" />
+                复制路径规则
+              </button>
+              <button
+                type="button"
+                onClick={() => onCreateArtifactTask(artifact)}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-sm text-cyan-100 transition hover:bg-cyan-300/15"
+              >
+                <Archive className="h-4 w-4" />
+                生成产物登记任务
+              </button>
             </div>
           </div>
           <p className="mt-3 break-all font-mono text-xs text-slate-400">{artifact.expectedPathPattern}</p>
