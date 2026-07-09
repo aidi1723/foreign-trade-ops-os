@@ -6,6 +6,7 @@ import { ForeignTradeOpsConsoleAppWindow } from "@/components/apps/ForeignTradeO
 const workflowRunMocks = vi.hoisted(() => ({
   startWorkflowRun: vi.fn(),
   createTask: vi.fn(),
+  getTasks: vi.fn(() => []),
 }));
 
 vi.mock("@/components/windows/AppWindowShell", () => ({
@@ -25,6 +26,9 @@ vi.mock("@/lib/workflow-runs", () => ({
 
 vi.mock("@/lib/tasks", () => ({
   createTask: workflowRunMocks.createTask,
+  getTasks: workflowRunMocks.getTasks,
+  hydrateTasksFromServer: vi.fn(() => new Promise<void>(() => undefined)),
+  subscribeTasks: () => () => undefined,
 }));
 
 describe("ForeignTradeOpsConsoleAppWindow", () => {
@@ -38,6 +42,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
   };
 
   beforeEach(() => {
+    workflowRunMocks.getTasks.mockReturnValue([]);
     vi.stubGlobal(
       "fetch",
       vi.fn(() => new Promise(() => undefined)),
@@ -110,6 +115,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     fireEvent.click(sendActions.getByRole("button", { name: "复制执行命令" }));
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('cd "/Volumes/MacSSD/项目开发/外贸全流程" && npm run dev'));
+    expect(screen.getByRole("status")).toHaveTextContent("已复制执行命令");
 
     fireEvent.click(sendActions.getByRole("button", { name: "生成下一步计划" }));
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("# 外贸工作流下一步计划"));
@@ -125,6 +131,83 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       }),
     );
     expect(screen.getByRole("heading", { name: "启动一次外贸工作流" })).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("已生成下一步计划，并写入任务中心");
+  });
+
+  it("surfaces recent generated foreign trade tasks on the cockpit", () => {
+    workflowRunMocks.getTasks.mockReturnValue([
+      {
+        id: "task-1",
+        name: "外贸下一步：审批与发送",
+        status: "queued",
+        detail: "# 外贸工作流下一步计划\n阶段：审批与发送",
+        workflowSource: "foreign-trade-ops",
+        workflowScenarioId: "foreign-trade:cold-email-campaign-pack",
+        workflowStageId: "approve-send",
+        workflowNextStep: "审批与发送",
+        workflowTriggerType: "manual",
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: "task-2",
+        name: "其他任务",
+        status: "queued",
+        workflowSource: "other",
+        createdAt: 2,
+        updatedAt: 2,
+      },
+    ]);
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    expect(screen.getByRole("heading", { name: "最近生成的下一步任务" })).toBeInTheDocument();
+    expect(screen.getByText("外贸下一步：审批与发送")).toBeInTheDocument();
+    expect(screen.getByText("下一阶段：审批与发送")).toBeInTheDocument();
+    expect(screen.queryByText("其他任务")).not.toBeInTheDocument();
+  });
+
+  it("creates local approval tasks from risky approval boundaries", () => {
+    workflowRunMocks.createTask.mockClear();
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "审批边界" }));
+    const emailApproval =
+      screen
+        .getByText("sending any email")
+        .closest("article") ?? null;
+
+    expect(emailApproval).not.toBeNull();
+    fireEvent.click(within(emailApproval as HTMLElement).getByRole("button", { name: "生成审批待办" }));
+
+    expect(workflowRunMocks.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "外贸审批：sending any email",
+        status: "queued",
+        workflowSource: "foreign-trade-ops",
+        workflowScenarioId: "foreign-trade:approval-boundary",
+        workflowStageId: "approval:send-email",
+        workflowNextStep: "人工审批：sending any email",
+        workflowTriggerType: "manual",
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("已生成审批待办");
+  });
+
+  it("shows an error toast when clipboard permissions block copy actions", () => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: vi.fn(() => Promise.reject(new Error("blocked"))) },
+      configurable: true,
+    });
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    const firstCommandButton = screen.getAllByRole("button", { name: "复制执行命令" })[0];
+    fireEvent.click(firstCommandButton);
+
+    return waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent("复制失败（浏览器权限）");
+    });
   });
 
   it("shows project health returned by the local inspection API", async () => {

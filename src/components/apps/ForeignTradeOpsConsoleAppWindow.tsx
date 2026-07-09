@@ -16,7 +16,9 @@ import {
 } from "lucide-react";
 
 import type { AppWindowProps } from "@/apps/types";
+import { AppToast } from "@/components/AppToast";
 import { AppWindowShell } from "@/components/windows/AppWindowShell";
+import { useTimedToast } from "@/hooks/useTimedToast";
 import type { ForeignTradeProjectHealth } from "@/lib/server/foreign-trade-project-health";
 import {
   approvalRules,
@@ -26,10 +28,18 @@ import {
   foreignTradeProjects,
   recipes,
   workflowStages,
+  type ApprovalRule,
   type ExecutionMode,
 } from "@/lib/foreign-trade-workflows";
 import { listStageControlActions } from "@/lib/foreign-trade-control-actions";
-import { createTask } from "@/lib/tasks";
+import {
+  createTask,
+  getTasks,
+  hydrateTasksFromServer,
+  subscribeTasks,
+  type TaskRecord,
+  type TaskStatus,
+} from "@/lib/tasks";
 import {
   advanceWorkflowRun,
   completeWorkflowRun,
@@ -102,11 +112,29 @@ function modeClassName(mode: ExecutionMode) {
   return "border-emerald-400/30 bg-emerald-400/10 text-emerald-100";
 }
 
+function taskStatusLabel(status: TaskStatus) {
+  if (status === "running") return "执行中";
+  if (status === "queued") return "排队中";
+  if (status === "done") return "已完成";
+  if (status === "error") return "失败";
+  return "已停止";
+}
+
+function taskStatusClassName(status: TaskStatus) {
+  if (status === "running") return "border-cyan-400/40 bg-cyan-400/10 text-cyan-100";
+  if (status === "queued") return "border-sky-400/40 bg-sky-400/10 text-sky-100";
+  if (status === "done") return "border-emerald-400/40 bg-emerald-400/10 text-emerald-100";
+  if (status === "error") return "border-rose-400/40 bg-rose-400/10 text-rose-100";
+  return "border-white/10 bg-white/5 text-slate-300";
+}
+
 export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   const [activeTab, setActiveTab] = useState<TabId>("console");
   const [selectedPlaybookId, setSelectedPlaybookId] = useState(foreignTradePlaybooks[0]?.id ?? "");
   const [workflowRuns, setWorkflowRuns] = useState<WorkflowRunRecord[]>([]);
   const [projectHealthById, setProjectHealthById] = useState<ProjectHealthById>({});
+  const [tasks, setTasks] = useState<TaskRecord[]>(() => getTasks());
+  const { toast, showToast } = useTimedToast(2000);
   const summary = useMemo(
     () => ({
       stages: workflowStages.length,
@@ -123,6 +151,10 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   const selectedRun = useMemo(
     () => workflowRuns.find((run) => run.scenarioId === selectedScenario?.id) ?? null,
     [selectedScenario, workflowRuns],
+  );
+  const recentForeignTradeTasks = useMemo(
+    () => tasks.filter((task) => task.workflowSource === "foreign-trade-ops").slice(0, 5),
+    [tasks],
   );
 
   useEffect(() => {
@@ -167,6 +199,14 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     };
   }, [props.state]);
 
+  useEffect(() => {
+    if (props.state !== "open" && props.state !== "opening") return;
+    const sync = () => setTasks(getTasks());
+    sync();
+    void hydrateTasksFromServer().then(sync);
+    return subscribeTasks(sync);
+  }, [props.state]);
+
   const startSelectedWorkflow = () => {
     if (!selectedScenario) return;
     startWorkflowRun(selectedScenario, "manual");
@@ -182,9 +222,38 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     completeWorkflowRun(selectedRun.id);
   };
 
-  const copyText = (text: string) => {
-    if (typeof navigator === "undefined" || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(text);
+  const createApprovalTask = (rule: ApprovalRule) => {
+    createTask({
+      name: `外贸审批：${rule.action}`,
+      status: "queued",
+      detail: [
+        "# 外贸审批待办",
+        `动作：${rule.action}`,
+        `风险等级：${rule.riskLevel}`,
+        `原因：${rule.reason}`,
+        "边界：必须由人工确认后才能继续真实发送、批量群发、发布或写入关键客户数据。",
+      ].join("\n"),
+      workflowScenarioId: "foreign-trade:approval-boundary",
+      workflowStageId: `approval:${rule.id}`,
+      workflowSource: "foreign-trade-ops",
+      workflowNextStep: `人工审批：${rule.action}`,
+      workflowTriggerType: "manual",
+    });
+    showToast("已生成审批待办", "ok");
+  };
+
+  const copyText = (text: string, successMessage = "已复制到剪贴板") => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) {
+      showToast("复制失败（浏览器权限）", "error");
+      return;
+    }
+    try {
+      const result = navigator.clipboard.writeText(text);
+      showToast(successMessage, "ok");
+      void Promise.resolve(result).catch(() => showToast("复制失败（浏览器权限）", "error"));
+    } catch {
+      showToast("复制失败（浏览器权限）", "error");
+    }
   };
 
   return (
@@ -196,7 +265,8 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
       storageKey="foreign-trade-ops-console-window"
       {...props}
     >
-      <div className="flex h-full min-h-0 flex-col bg-slate-950 text-slate-100">
+      <div className="relative flex h-full min-h-0 flex-col bg-slate-950 text-slate-100">
+        <AppToast toast={toast} />
         <header className="border-b border-white/10 px-6 py-5">
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
@@ -240,6 +310,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
               onShowProjects={() => setActiveTab("projects")}
               onShowWorkflow={() => setActiveTab("overview")}
               onShowApprovals={() => setActiveTab("approvals")}
+              recentTasks={recentForeignTradeTasks}
               onCopyText={copyText}
               onGeneratePlan={(plan) => {
                 createTask({
@@ -252,6 +323,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
                   workflowNextStep: plan.stageTitle,
                   workflowTriggerType: "manual",
                 });
+                showToast("已生成下一步计划，并写入任务中心", "ok");
                 setSelectedPlaybookId(plan.playbookId);
                 setActiveTab("runs");
               }}
@@ -271,7 +343,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
           {activeTab === "projects" ? <ProjectMap projectHealthById={projectHealthById} /> : null}
           {activeTab === "playbooks" ? <Playbooks /> : null}
           {activeTab === "recipes" ? <Recipes /> : null}
-          {activeTab === "approvals" ? <Approvals /> : null}
+          {activeTab === "approvals" ? <Approvals onCreateApprovalTask={createApprovalTask} /> : null}
           {activeTab === "artifacts" ? <Artifacts /> : null}
         </main>
       </div>
@@ -317,6 +389,7 @@ function ConsoleHome({
   onShowProjects,
   onShowWorkflow,
   onShowApprovals,
+  recentTasks,
   onCopyText,
   onGeneratePlan,
 }: {
@@ -324,7 +397,8 @@ function ConsoleHome({
   onShowProjects: () => void;
   onShowWorkflow: () => void;
   onShowApprovals: () => void;
-  onCopyText: (text: string) => void;
+  recentTasks: TaskRecord[];
+  onCopyText: (text: string, successMessage?: string) => void;
   onGeneratePlan: (plan: {
     playbookId: string;
     stageId: string;
@@ -363,7 +437,7 @@ function ConsoleHome({
                 <p className="mt-2 break-all font-mono text-xs text-slate-500">{project.localPath}</p>
                 <button
                   type="button"
-                  onClick={() => onCopyText(project.localPath)}
+                  onClick={() => onCopyText(project.localPath, "已复制项目路径")}
                   className="mt-3 inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
@@ -442,7 +516,7 @@ function ConsoleHome({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onCopyText(action.projectPath)}
+                    onClick={() => onCopyText(action.projectPath, "已复制项目路径")}
                     className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
@@ -450,7 +524,7 @@ function ConsoleHome({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onCopyText(action.copyableCommand)}
+                    onClick={() => onCopyText(action.copyableCommand, "已复制执行命令")}
                     className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
                   >
                     <Clipboard className="h-3.5 w-3.5" />
@@ -459,7 +533,7 @@ function ConsoleHome({
                   <button
                     type="button"
                     onClick={() => {
-                      onCopyText(action.nextStepPlan);
+                      onCopyText(action.nextStepPlan, "已复制下一步计划");
                       onGeneratePlan({
                         playbookId: action.playbook.id,
                         stageId: stage.id,
@@ -478,6 +552,8 @@ function ConsoleHome({
           })}
         </div>
       </section>
+
+      <RecentForeignTradeTasks tasks={recentTasks} />
 
       <section className="rounded-lg border border-amber-400/20 bg-amber-400/10 p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -505,6 +581,56 @@ function ConsoleHome({
           ))}
         </div>
       </section>
+    </section>
+  );
+}
+
+function RecentForeignTradeTasks({ tasks }: { tasks: TaskRecord[] }) {
+  return (
+    <section className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="text-base font-semibold text-white">最近生成的下一步任务</h3>
+          <p className="mt-1 text-sm leading-6 text-slate-300">
+            从“生成下一步计划”创建的本地任务会出现在这里，便于继续追踪和交给任务中心统一处理。
+          </p>
+        </div>
+        <span className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-300">
+          {tasks.length} 项
+        </span>
+      </div>
+
+      {tasks.length === 0 ? (
+        <div className="mt-4 rounded-md border border-dashed border-white/10 bg-slate-950/50 p-4 text-sm text-slate-300">
+          还没有外贸下一步任务。先在任一流程节点点击“生成下一步计划”，系统会复制计划并写入本地任务中心。
+        </div>
+      ) : (
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {tasks.map((task) => (
+            <article key={task.id} className="rounded-md border border-white/10 bg-slate-950/50 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold text-white">{task.name}</div>
+                  {task.workflowNextStep ? (
+                    <div className="mt-1 text-xs text-slate-400">下一阶段：{task.workflowNextStep}</div>
+                  ) : null}
+                </div>
+                <span className={`rounded-md border px-2 py-1 text-[11px] ${taskStatusClassName(task.status)}`}>
+                  {taskStatusLabel(task.status)}
+                </span>
+              </div>
+              {task.detail ? (
+                <p className="mt-3 line-clamp-2 text-xs leading-5 text-slate-300">
+                  {task.detail.split("\n").find((line) => line.trim().length > 0) ?? task.detail}
+                </p>
+              ) : null}
+              <div className="mt-3 font-mono text-[11px] text-slate-500">
+                {new Date(task.updatedAt).toLocaleString()}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
@@ -795,17 +921,27 @@ function Recipes() {
   );
 }
 
-function Approvals() {
+function Approvals({ onCreateApprovalTask }: { onCreateApprovalTask: (rule: ApprovalRule) => void }) {
   return (
     <section className="grid gap-3">
       {approvalRules.map((rule) => (
         <article key={rule.id} className="rounded-lg border border-amber-400/20 bg-amber-400/10 p-4">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-1 h-5 w-5 text-amber-200" />
-            <div>
-              <h3 className="text-base font-semibold text-amber-50">{rule.action}</h3>
-              <p className="mt-1 text-sm leading-6 text-amber-100/80">{rule.reason}</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 gap-3">
+              <AlertTriangle className="mt-1 h-5 w-5 shrink-0 text-amber-200" />
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold text-amber-50">{rule.action}</h3>
+                <p className="mt-1 text-sm leading-6 text-amber-100/80">{rule.reason}</p>
+              </div>
             </div>
+            <button
+              type="button"
+              onClick={() => onCreateApprovalTask(rule)}
+              className="inline-flex h-9 items-center gap-2 rounded-md border border-amber-300/30 bg-amber-300/10 px-3 text-sm text-amber-50 transition hover:bg-amber-300/15"
+            >
+              <Clipboard className="h-4 w-4" />
+              生成审批待办
+            </button>
           </div>
         </article>
       ))}
