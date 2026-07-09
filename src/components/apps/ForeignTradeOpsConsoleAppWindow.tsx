@@ -27,6 +27,7 @@ import {
   workflowStages,
   type ExecutionMode,
 } from "@/lib/foreign-trade-workflows";
+import { listStageControlActions } from "@/lib/foreign-trade-control-actions";
 import {
   advanceWorkflowRun,
   completeWorkflowRun,
@@ -245,26 +246,11 @@ function SummaryMetric({ label, value }: { label: string; value: number }) {
 
 const cockpitProjects = foreignTradeProjects.filter((project) => project.id !== "agentcore-os");
 
-const stagePlaybookMap: Record<string, string> = {
-  "find-leads": "google-maps-lead-qualification",
-  "clean-leads": "clean-list-for-outreach",
-  "enrich-intelligence": "buyer-intelligence-before-outreach",
-  "score-prioritize": "google-maps-lead-qualification",
-  "prepare-outreach": "cold-email-campaign-pack",
-  "approve-send": "cold-email-campaign-pack",
-  "grow-content": "geo-content-plan",
-  "review-assetize": "clean-list-for-outreach",
-};
+const cockpitStageActions = listStageControlActions();
 
 function getCockpitProjectName(name: string) {
   if (name === "阿里国际站运营") return "客服系统 / 阿里国际站运营";
   return name;
-}
-
-function getCommandForStage(stageId: string) {
-  if (stageId === "grow-content") return recipes.find((recipe) => recipe.id === "verify-geo-mvp")?.command ?? "npm run check";
-  if (stageId === "enrich-intelligence") return recipes.find((recipe) => recipe.id === "verify-osint")?.command ?? "bash scripts/verify.sh";
-  return recipes[0]?.command ?? "npm run dev";
 }
 
 function ConsoleHome({
@@ -363,53 +349,59 @@ function ConsoleHome({
           </p>
         </div>
         <div className="mt-4 grid gap-3">
-          {workflowStages.map((stage) => (
-            <article key={stage.id} className="rounded-md border border-white/10 bg-slate-950/50 p-3">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="text-sm font-semibold text-white">{stage.title}</div>
-                  <p className="mt-1 text-sm leading-6 text-slate-300">{stage.mvpAction}</p>
+          {cockpitStageActions.map((action) => {
+            const stage = action.stage;
+            return (
+              <article key={stage.id} className="rounded-md border border-white/10 bg-slate-950/50 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-white">{stage.title}</div>
+                    <p className="mt-1 text-sm leading-6 text-slate-300">{stage.mvpAction}</p>
+                  </div>
+                  <span className={`rounded-md border px-2.5 py-1 text-xs ${modeClassName(stage.executionMode)}`}>
+                    {modeLabel(stage.executionMode)}
+                  </span>
                 </div>
-                <span className={`rounded-md border px-2.5 py-1 text-xs ${modeClassName(stage.executionMode)}`}>
-                  {modeLabel(stage.executionMode)}
-                </span>
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={onShowWorkflow}
-                  className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
-                >
-                  <FileText className="h-3.5 w-3.5" />
-                  查看说明
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onCopyText(stage.ownerModule)}
-                  className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  打开项目
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onCopyText(getCommandForStage(stage.id))}
-                  className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
-                >
-                  <Clipboard className="h-3.5 w-3.5" />
-                  复制执行命令
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onGeneratePlan(stagePlaybookMap[stage.id] ?? foreignTradePlaybooks[0]?.id ?? "")}
-                  className="inline-flex h-8 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-2.5 text-xs text-cyan-100 transition hover:bg-cyan-300/15"
-                >
-                  <PlaySquare className="h-3.5 w-3.5" />
-                  生成下一步计划
-                </button>
-              </div>
-            </article>
-          ))}
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={onShowWorkflow}
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    查看说明
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCopyText(action.projectPath)}
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    打开项目
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCopyText(action.copyableCommand)}
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
+                  >
+                    <Clipboard className="h-3.5 w-3.5" />
+                    复制执行命令
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCopyText(action.nextStepPlan);
+                      onGeneratePlan(action.playbook.id);
+                    }}
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-2.5 text-xs text-cyan-100 transition hover:bg-cyan-300/15"
+                  >
+                    <PlaySquare className="h-3.5 w-3.5" />
+                    生成下一步计划
+                  </button>
+                </div>
+              </article>
+            );
+          })}
         </div>
       </section>
 

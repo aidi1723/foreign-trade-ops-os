@@ -1,0 +1,57 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  buildNextStepPlanText,
+  getStageControlAction,
+  listStageControlActions,
+} from "@/lib/foreign-trade-control-actions";
+import { workflowStages } from "@/lib/foreign-trade-workflows";
+
+describe("foreign trade control actions", () => {
+  it("builds one actionable control package for every workflow stage", () => {
+    const actions = listStageControlActions();
+
+    expect(actions).toHaveLength(workflowStages.length);
+    for (const action of actions) {
+      expect(action.stage.id).toMatch(/^[a-z0-9-]+$/);
+      expect(action.project.localPath).toBeTruthy();
+      expect(action.recipe.command).toBeTruthy();
+      expect(action.playbook.id).toMatch(/^[a-z0-9-]+$/);
+      expect(action.nextStepPlan).toContain(action.stage.title);
+    }
+  });
+
+  it("routes risky outreach and publishing stages behind human approval", () => {
+    const sendAction = getStageControlAction("approve-send");
+    const contentAction = getStageControlAction("grow-content");
+
+    expect(sendAction?.requiresHumanApproval).toBe(true);
+    expect(sendAction?.blockedActions.join("\n")).toContain("未经审批批量发送");
+    expect(contentAction?.requiresHumanApproval).toBe(true);
+    expect(contentAction?.blockedActions.join("\n")).toContain("未经审批自动发布");
+  });
+
+  it("keeps safe local inspection actions eligible for automatic execution", () => {
+    const findLeads = getStageControlAction("find-leads");
+
+    expect(findLeads?.requiresHumanApproval).toBe(false);
+    expect(findLeads?.recipe.safeToRunAutomatically).toBe(true);
+    expect(findLeads?.copyableCommand).toContain("npm run dev");
+  });
+
+  it("renders a copyable next-step plan with project, command, outputs, and approval boundary", () => {
+    const plan = buildNextStepPlanText("approve-send");
+
+    expect(plan).toContain("# 外贸工作流下一步计划");
+    expect(plan).toContain("阶段：审批与发送");
+    expect(plan).toContain("负责项目：群发工具");
+    expect(plan).toContain("执行命令：");
+    expect(plan).toContain("审批边界：必须人工确认");
+    expect(plan).toContain("预期输出：send approval, send record");
+  });
+
+  it("returns null for unknown stages instead of inventing actions", () => {
+    expect(getStageControlAction("unknown")).toBeNull();
+    expect(buildNextStepPlanText("unknown")).toBe("");
+  });
+});

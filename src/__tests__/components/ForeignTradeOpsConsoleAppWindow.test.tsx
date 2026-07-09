@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import { ForeignTradeOpsConsoleAppWindow } from "@/components/apps/ForeignTradeOpsConsoleAppWindow";
 
@@ -68,5 +68,35 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       }),
       "manual",
     );
+  });
+
+  it("copies structured commands and next-step plans from task entry actions", () => {
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    const sendArticle =
+      screen
+        .getAllByText("审批与发送")
+        .map((item) => item.closest("article"))
+        .find((article) =>
+          article
+            ? within(article as HTMLElement).queryByRole("button", { name: "复制执行命令" })
+            : false,
+        ) ?? null;
+    expect(sendArticle).not.toBeNull();
+    const sendActions = within(sendArticle as HTMLElement);
+
+    fireEvent.click(sendActions.getByRole("button", { name: "复制执行命令" }));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('cd "/Volumes/MacSSD/项目开发/外贸全流程" && npm run dev'));
+
+    fireEvent.click(sendActions.getByRole("button", { name: "生成下一步计划" }));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("# 外贸工作流下一步计划"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("阶段：审批与发送"));
+    expect(screen.getByRole("heading", { name: "启动一次外贸工作流" })).toBeInTheDocument();
   });
 });
