@@ -1,3 +1,6 @@
+import type { AppId } from "@/apps/types";
+import type { WorkspaceScenario } from "@/lib/workspace-presets";
+
 export type ExecutionMode = "manual" | "ai-assisted" | "approval-required" | "future-automation";
 
 export type WorkflowStage = {
@@ -366,3 +369,60 @@ export const artifactTypes: ArtifactType[] = [
   { id: "geo-content-plan", label: "GEO 内容计划", ownerModule: "GEO", expectedPathPattern: "artifacts/geo/*.md", reuseAction: "生成内容或发布任务" },
   { id: "alibaba-publishing-plan", label: "阿里发布计划", ownerModule: "阿里国际站运营", expectedPathPattern: "artifacts/alibaba/*.md", reuseAction: "生成上传表或人工复核" },
 ];
+
+function mapExecutionModeToWorkflowMode(
+  mode: ExecutionMode,
+): WorkspaceScenario["workflowStages"][number]["mode"] {
+  if (mode === "ai-assisted") return "assist";
+  if (mode === "approval-required") return "review";
+  if (mode === "future-automation") return "auto";
+  return "manual";
+}
+
+function getStepAppIds(step: PlaybookStep): AppId[] {
+  const appIds: AppId[] = ["foreign_trade_ops"];
+  if (step.ownerModule.includes("群发工具") || step.ownerModule.includes("Email")) {
+    appIds.push("email_assistant");
+  }
+  if (step.ownerModule.includes("GEO") || step.ownerModule.includes("阿里")) {
+    appIds.push("publisher");
+  }
+  return appIds;
+}
+
+export function getForeignTradePlaybook(playbookId: string) {
+  return foreignTradePlaybooks.find((playbook) => playbook.id === playbookId) ?? null;
+}
+
+export function buildForeignTradeWorkflowScenario(
+  playbookId: string,
+): WorkspaceScenario | null {
+  const playbook = getForeignTradePlaybook(playbookId);
+  if (!playbook) return null;
+
+  return {
+    id: `foreign-trade:${playbook.id}`,
+    industryId: "sales",
+    title: `外贸工作流：${playbook.title}`,
+    desc: playbook.trigger,
+    desktopApps: ["foreign_trade_ops"],
+    dockApps: ["foreign_trade_ops"],
+    triggers: [
+      {
+        id: "manual",
+        title: "手动启动",
+        type: "manual",
+        desc: playbook.trigger,
+      },
+    ],
+    workflowTitle: playbook.title,
+    workflowStages: playbook.steps.map((step, index) => ({
+      id: `${playbook.id}-step-${index + 1}`,
+      title: step.label,
+      desc: `${step.ownerModule} 负责产出 ${step.output}。`,
+      mode: mapExecutionModeToWorkflowMode(step.executionMode),
+      appIds: getStepAppIds(step),
+    })),
+    resultAssets: [playbook.outputArtifact],
+  };
+}

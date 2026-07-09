@@ -1,23 +1,36 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { AlertTriangle, Archive, FolderKanban, MapPinned, PlaySquare } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, Archive, CheckCircle2, Clock3, FolderKanban, MapPinned, PlaySquare, Radio } from "lucide-react";
 
 import type { AppWindowProps } from "@/apps/types";
 import { AppWindowShell } from "@/components/windows/AppWindowShell";
 import {
   approvalRules,
   artifactTypes,
+  buildForeignTradeWorkflowScenario,
   foreignTradePlaybooks,
   foreignTradeProjects,
   recipes,
   workflowStages,
   type ExecutionMode,
 } from "@/lib/foreign-trade-workflows";
+import {
+  advanceWorkflowRun,
+  completeWorkflowRun,
+  getWorkflowRuns,
+  hydrateWorkflowRunsFromServer,
+  startWorkflowRun,
+  subscribeWorkflowRuns,
+  type WorkflowRunRecord,
+  type WorkflowRunState,
+  type WorkflowStageRunState,
+} from "@/lib/workflow-runs";
 
-type TabId = "overview" | "projects" | "playbooks" | "recipes" | "approvals" | "artifacts";
+type TabId = "runs" | "overview" | "projects" | "playbooks" | "recipes" | "approvals" | "artifacts";
 
 const tabs: Array<{ id: TabId; label: string }> = [
+  { id: "runs", label: "执行追踪" },
   { id: "overview", label: "流程总览" },
   { id: "projects", label: "项目地图" },
   { id: "playbooks", label: "Playbooks" },
@@ -33,6 +46,38 @@ function modeLabel(mode: ExecutionMode) {
   return "Future automation";
 }
 
+function runStateLabel(state?: WorkflowRunState | null) {
+  if (state === "running") return "执行中";
+  if (state === "awaiting_human") return "等待人工确认";
+  if (state === "completed") return "已完成";
+  if (state === "error") return "异常";
+  return "未启动";
+}
+
+function runStateClassName(state?: WorkflowRunState | null) {
+  if (state === "awaiting_human") return "border-amber-400/40 bg-amber-400/10 text-amber-100";
+  if (state === "completed") return "border-emerald-400/40 bg-emerald-400/10 text-emerald-100";
+  if (state === "error") return "border-rose-400/40 bg-rose-400/10 text-rose-100";
+  if (state === "running") return "border-cyan-400/40 bg-cyan-400/10 text-cyan-100";
+  return "border-white/10 bg-white/5 text-slate-300";
+}
+
+function stageStateLabel(state: WorkflowStageRunState) {
+  if (state === "running") return "执行中";
+  if (state === "awaiting_human") return "待确认";
+  if (state === "completed") return "已完成";
+  if (state === "error") return "异常";
+  return "待开始";
+}
+
+function stageStateClassName(state: WorkflowStageRunState) {
+  if (state === "awaiting_human") return "border-amber-400/40 bg-amber-400/10 text-amber-100";
+  if (state === "completed") return "border-emerald-400/40 bg-emerald-400/10 text-emerald-100";
+  if (state === "error") return "border-rose-400/40 bg-rose-400/10 text-rose-100";
+  if (state === "running") return "border-cyan-400/40 bg-cyan-400/10 text-cyan-100";
+  return "border-white/10 bg-white/5 text-slate-300";
+}
+
 function modeClassName(mode: ExecutionMode) {
   if (mode === "approval-required") return "border-amber-400/40 bg-amber-400/10 text-amber-100";
   if (mode === "ai-assisted") return "border-cyan-400/40 bg-cyan-400/10 text-cyan-100";
@@ -41,7 +86,9 @@ function modeClassName(mode: ExecutionMode) {
 }
 
 export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
-  const [activeTab, setActiveTab] = useState<TabId>("overview");
+  const [activeTab, setActiveTab] = useState<TabId>("runs");
+  const [selectedPlaybookId, setSelectedPlaybookId] = useState(foreignTradePlaybooks[0]?.id ?? "");
+  const [workflowRuns, setWorkflowRuns] = useState<WorkflowRunRecord[]>([]);
   const summary = useMemo(
     () => ({
       stages: workflowStages.length,
@@ -51,6 +98,42 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     }),
     [],
   );
+  const selectedScenario = useMemo(
+    () => buildForeignTradeWorkflowScenario(selectedPlaybookId),
+    [selectedPlaybookId],
+  );
+  const selectedRun = useMemo(
+    () => workflowRuns.find((run) => run.scenarioId === selectedScenario?.id) ?? null,
+    [selectedScenario, workflowRuns],
+  );
+
+  useEffect(() => {
+    if (props.state !== "open" && props.state !== "opening") return;
+    const sync = () => setWorkflowRuns(getWorkflowRuns());
+    sync();
+    void hydrateWorkflowRunsFromServer().then(sync);
+    const unsubscribe = subscribeWorkflowRuns(sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      unsubscribe();
+      window.removeEventListener("storage", sync);
+    };
+  }, [props.state]);
+
+  const startSelectedWorkflow = () => {
+    if (!selectedScenario) return;
+    startWorkflowRun(selectedScenario, "manual");
+  };
+
+  const advanceSelectedWorkflow = () => {
+    if (!selectedRun) return;
+    advanceWorkflowRun(selectedRun.id);
+  };
+
+  const completeSelectedWorkflow = () => {
+    if (!selectedRun) return;
+    completeWorkflowRun(selectedRun.id);
+  };
 
   return (
     <AppWindowShell
@@ -99,6 +182,16 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
         </header>
 
         <main className="min-h-0 flex-1 overflow-auto px-6 py-5">
+          {activeTab === "runs" ? (
+            <WorkflowRuns
+              selectedPlaybookId={selectedPlaybookId}
+              onSelectPlaybook={setSelectedPlaybookId}
+              selectedRun={selectedRun}
+              onStart={startSelectedWorkflow}
+              onAdvance={advanceSelectedWorkflow}
+              onComplete={completeSelectedWorkflow}
+            />
+          ) : null}
           {activeTab === "overview" ? <WorkflowOverview /> : null}
           {activeTab === "projects" ? <ProjectMap /> : null}
           {activeTab === "playbooks" ? <Playbooks /> : null}
@@ -117,6 +210,170 @@ function SummaryMetric({ label, value }: { label: string; value: number }) {
       <div className="text-lg font-semibold text-white">{value}</div>
       <div className="text-xs text-slate-400">{label}</div>
     </div>
+  );
+}
+
+function WorkflowRuns({
+  selectedPlaybookId,
+  onSelectPlaybook,
+  selectedRun,
+  onStart,
+  onAdvance,
+  onComplete,
+}: {
+  selectedPlaybookId: string;
+  onSelectPlaybook: (playbookId: string) => void;
+  selectedRun: WorkflowRunRecord | null;
+  onStart: () => void;
+  onAdvance: () => void;
+  onComplete: () => void;
+}) {
+  const selectedPlaybook =
+    foreignTradePlaybooks.find((playbook) => playbook.id === selectedPlaybookId) ??
+    foreignTradePlaybooks[0] ??
+    null;
+  const selectedScenario = selectedPlaybook
+    ? buildForeignTradeWorkflowScenario(selectedPlaybook.id)
+    : null;
+  const completedCount =
+    selectedRun?.stageRuns.filter((stage) => stage.state === "completed").length ?? 0;
+  const stageCount = selectedScenario?.workflowStages.length ?? 0;
+
+  return (
+    <section className="grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
+      <div className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
+        <div className="flex items-start gap-3">
+          <Radio className="mt-1 h-5 w-5 text-cyan-200" />
+          <div>
+            <h3 className="text-base font-semibold text-white">启动一次外贸工作流</h3>
+            <p className="mt-1 text-sm leading-6 text-slate-300">
+              这里只创建本地运行记录和审批挡点，不执行真实发送、发布或跨项目写入。
+            </p>
+          </div>
+        </div>
+
+        <label htmlFor="foreign-trade-playbook-select" className="mt-4 block text-xs text-slate-400">
+          选择 playbook
+        </label>
+        <select
+          id="foreign-trade-playbook-select"
+          value={selectedPlaybookId}
+          onChange={(event) => onSelectPlaybook(event.target.value)}
+          className="mt-2 h-10 w-full rounded-md border border-white/10 bg-slate-950 px-3 text-sm text-slate-100 outline-none transition focus:border-cyan-300"
+        >
+          {foreignTradePlaybooks.map((playbook) => (
+            <option key={playbook.id} value={playbook.id}>
+              {playbook.title}
+            </option>
+          ))}
+        </select>
+
+        {selectedPlaybook ? (
+          <div className="mt-4 rounded-md border border-white/10 bg-slate-950/50 p-3">
+            <div className="text-xs text-slate-400">触发条件</div>
+            <p className="mt-2 text-sm leading-6 text-slate-200">{selectedPlaybook.trigger}</p>
+            <div className="mt-3 text-xs text-amber-200">{selectedPlaybook.humanApprovalPoint}</div>
+          </div>
+        ) : null}
+
+        <button
+          type="button"
+          onClick={onStart}
+          disabled={!selectedScenario}
+          className="mt-4 inline-flex h-10 w-full items-center justify-center gap-2 rounded-md border border-cyan-300/40 bg-cyan-300/15 px-4 text-sm font-medium text-cyan-50 transition hover:bg-cyan-300/20 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
+        >
+          <PlaySquare className="h-4 w-4" />
+          启动工作流
+        </button>
+      </div>
+
+      <div className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-white">运行状态</h3>
+            <p className="mt-1 text-sm text-slate-300">
+              {selectedScenario?.workflowTitle ?? "请选择一个 playbook"}
+            </p>
+          </div>
+          <span className={`rounded-md border px-2.5 py-1 text-xs ${runStateClassName(selectedRun?.state)}`}>
+            {runStateLabel(selectedRun?.state)}
+          </span>
+        </div>
+
+        {selectedRun ? (
+          <>
+            <div className="mt-4 grid gap-3 md:grid-cols-3">
+              <div className="rounded-md border border-white/10 bg-slate-950/50 p-3">
+                <div className="text-xs text-slate-400">当前阶段</div>
+                <div className="mt-2 text-sm font-medium text-white">
+                  {selectedRun.stageRuns.find((stage) => stage.id === selectedRun.currentStageId)?.title ??
+                    "流程已收口"}
+                </div>
+              </div>
+              <div className="rounded-md border border-white/10 bg-slate-950/50 p-3">
+                <div className="text-xs text-slate-400">进度</div>
+                <div className="mt-2 text-sm font-medium text-white">
+                  {completedCount}/{stageCount}
+                </div>
+              </div>
+              <div className="rounded-md border border-white/10 bg-slate-950/50 p-3">
+                <div className="flex items-center gap-1 text-xs text-slate-400">
+                  <Clock3 className="h-3.5 w-3.5" />
+                  更新时间
+                </div>
+                <div className="mt-2 text-sm font-medium text-white">
+                  {new Date(selectedRun.updatedAt).toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={onAdvance}
+                disabled={selectedRun.state === "completed"}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:text-slate-500"
+              >
+                <Radio className="h-4 w-4" />
+                推进一步
+              </button>
+              <button
+                type="button"
+                onClick={onComplete}
+                disabled={selectedRun.state === "completed"}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-emerald-400/30 bg-emerald-400/10 px-3 text-sm text-emerald-100 transition hover:bg-emerald-400/15 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                标记完成
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              {selectedRun.stageRuns.map((stage, index) => (
+                <div
+                  key={stage.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/10 bg-slate-950/50 p-3"
+                >
+                  <div>
+                    <div className="text-sm font-medium text-white">
+                      {index + 1}. {stage.title}
+                    </div>
+                    <div className="mt-1 text-xs text-slate-400">{stage.mode}</div>
+                  </div>
+                  <span className={`rounded-md border px-2.5 py-1 text-xs ${stageStateClassName(stage.state)}`}>
+                    {stageStateLabel(stage.state)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="mt-4 rounded-md border border-dashed border-white/10 bg-slate-950/50 p-5 text-sm leading-6 text-slate-300">
+            还没有运行记录。选择一个 playbook 后点击“启动工作流”，系统会创建本地 workflow run，并把需要人工确认的阶段标记出来。
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   approvalRules,
   artifactTypes,
+  buildForeignTradeWorkflowScenario,
   foreignTradePlaybooks,
   foreignTradeProjects,
   workflowStages,
@@ -60,5 +61,32 @@ describe("foreign trade workflow metadata", () => {
       expect(playbook.humanApprovalPoint).toBeTruthy();
       expect(playbook.outputArtifact).toBeTruthy();
     }
+  });
+
+  it("converts a playbook into a standard AgentCore workflow scenario", () => {
+    const playbook = foreignTradePlaybooks.find((item) => item.id === "clean-list-for-outreach");
+    const scenario = buildForeignTradeWorkflowScenario("clean-list-for-outreach");
+
+    expect(scenario?.id).toBe("foreign-trade:clean-list-for-outreach");
+    expect(scenario?.title).toBe(`外贸工作流：${playbook?.title}`);
+    expect(scenario?.triggers).toEqual([
+      {
+        id: "manual",
+        title: "手动启动",
+        type: "manual",
+        desc: playbook?.trigger,
+      },
+    ]);
+    expect(scenario?.workflowStages).toHaveLength(playbook?.steps.length ?? 0);
+    expect(scenario?.workflowStages.every((stage) => stage.appIds.includes("foreign_trade_ops"))).toBe(true);
+    expect(scenario?.resultAssets).toEqual([playbook?.outputArtifact]);
+  });
+
+  it("keeps approval-required playbook steps as human review workflow stages", () => {
+    const scenario = buildForeignTradeWorkflowScenario("cold-email-campaign-pack");
+    const reviewStages = scenario?.workflowStages.filter((stage) => stage.mode === "review") ?? [];
+
+    expect(reviewStages.length).toBeGreaterThan(0);
+    expect(reviewStages.map((stage) => stage.title)).toContain("进入审批队列");
   });
 });
