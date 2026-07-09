@@ -583,6 +583,14 @@ function ConsoleHome({
                   </button>
                   <button
                     type="button"
+                    onClick={() => onCopyText(action.agentExecutionPrompt, "已复制 Agent 执行指令")}
+                    className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
+                  >
+                    <Clipboard className="h-3.5 w-3.5" />
+                    复制 Agent 指令
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => {
                       onCopyText(action.nextStepPlan, "已复制下一步计划");
                       onGeneratePlan({
@@ -641,9 +649,9 @@ function RecentForeignTradeTasks({ tasks }: { tasks: TaskRecord[] }) {
     <section className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-base font-semibold text-white">最近生成的下一步任务</h3>
+          <h3 className="text-base font-semibold text-white">外贸任务队列</h3>
           <p className="mt-1 text-sm leading-6 text-slate-300">
-            从“生成下一步计划”创建的本地任务会出现在这里，便于继续追踪和交给任务中心统一处理。
+            下一步计划、审批待办、执行预演和产物登记都会汇总在这里，便于交给任务中心统一处理。
           </p>
         </div>
         <span className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-slate-300">
@@ -653,7 +661,7 @@ function RecentForeignTradeTasks({ tasks }: { tasks: TaskRecord[] }) {
 
       {tasks.length === 0 ? (
         <div className="mt-4 rounded-md border border-dashed border-white/10 bg-slate-950/50 p-4 text-sm text-slate-300">
-          还没有外贸下一步任务。先在任一流程节点点击“生成下一步计划”，系统会复制计划并写入本地任务中心。
+          还没有外贸任务。先生成下一步计划、审批待办、执行预演或产物登记任务。
         </div>
       ) : (
         <div className="mt-4 grid gap-3 md:grid-cols-2">
@@ -663,7 +671,7 @@ function RecentForeignTradeTasks({ tasks }: { tasks: TaskRecord[] }) {
                 <div className="min-w-0">
                   <div className="truncate text-sm font-semibold text-white">{task.name}</div>
                   {task.workflowNextStep ? (
-                    <div className="mt-1 text-xs text-slate-400">下一阶段：{task.workflowNextStep}</div>
+                    <div className="mt-1 text-xs text-slate-400">下一步：{task.workflowNextStep}</div>
                   ) : null}
                 </div>
                 <span className={`rounded-md border px-2 py-1 text-[11px] ${taskStatusClassName(task.status)}`}>

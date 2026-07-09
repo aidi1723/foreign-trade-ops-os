@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  buildAgentExecutionPrompt,
   buildNextStepPlanText,
   getStageControlAction,
   listStageControlActions,
@@ -50,8 +51,21 @@ describe("foreign trade control actions", () => {
     expect(plan).toContain("预期输出：send approval, send record");
   });
 
+  it("renders a Codex-safe agent execution prompt with approval boundaries", () => {
+    const prompt = buildAgentExecutionPrompt("approve-send");
+
+    expect(prompt).toContain("# 外贸工作流 Agent 执行指令");
+    expect(prompt).toContain("执行角色：Codex / 本地 Agent");
+    expect(prompt).toContain("阶段：审批与发送");
+    expect(prompt).toContain("项目路径：/Volumes/MacSSD/项目开发/群发工具");
+    expect(prompt).toContain("禁止动作：不得真实发送邮件、不得批量群发");
+    expect(prompt).toContain("必须人工确认");
+    expect(prompt).toContain("输出要求：");
+  });
+
   it("returns null for unknown stages instead of inventing actions", () => {
     expect(getStageControlAction("unknown")).toBeNull();
     expect(buildNextStepPlanText("unknown")).toBe("");
+    expect(buildAgentExecutionPrompt("unknown")).toBe("");
   });
 });

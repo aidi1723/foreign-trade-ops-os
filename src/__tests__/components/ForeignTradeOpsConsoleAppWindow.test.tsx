@@ -134,17 +134,45 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(screen.getByRole("status")).toHaveTextContent("已生成下一步计划，并写入任务中心");
   });
 
-  it("surfaces recent generated foreign trade tasks on the cockpit", () => {
+  it("copies a safe Codex agent execution prompt from task entry actions", () => {
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    const sendArticle =
+      screen
+        .getAllByText("审批与发送")
+        .map((item) => item.closest("article"))
+        .find((article) =>
+          article
+            ? within(article as HTMLElement).queryByRole("button", { name: "复制 Agent 指令" })
+            : false,
+        ) ?? null;
+
+    expect(sendArticle).not.toBeNull();
+    fireEvent.click(within(sendArticle as HTMLElement).getByRole("button", { name: "复制 Agent 指令" }));
+
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("# 外贸工作流 Agent 执行指令"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("阶段：审批与发送"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("禁止动作：不得真实发送邮件、不得批量群发"));
+    expect(screen.getByRole("status")).toHaveTextContent("已复制 Agent 执行指令");
+  });
+
+  it("surfaces recent generated foreign trade tasks on the cockpit queue", () => {
     workflowRunMocks.getTasks.mockReturnValue([
       {
         id: "task-1",
-        name: "外贸下一步：审批与发送",
+        name: "外贸审批：sending any email",
         status: "queued",
-        detail: "# 外贸工作流下一步计划\n阶段：审批与发送",
+        detail: "# 外贸审批待办\n动作：sending any email",
         workflowSource: "foreign-trade-ops",
-        workflowScenarioId: "foreign-trade:cold-email-campaign-pack",
-        workflowStageId: "approve-send",
-        workflowNextStep: "审批与发送",
+        workflowScenarioId: "foreign-trade:approval-boundary",
+        workflowStageId: "approval:send-email",
+        workflowNextStep: "人工审批：sending any email",
         workflowTriggerType: "manual",
         createdAt: 1,
         updatedAt: 1,
@@ -161,9 +189,9 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    expect(screen.getByRole("heading", { name: "最近生成的下一步任务" })).toBeInTheDocument();
-    expect(screen.getByText("外贸下一步：审批与发送")).toBeInTheDocument();
-    expect(screen.getByText("下一阶段：审批与发送")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "外贸任务队列" })).toBeInTheDocument();
+    expect(screen.getByText("外贸审批：sending any email")).toBeInTheDocument();
+    expect(screen.getByText("下一步：人工审批：sending any email")).toBeInTheDocument();
     expect(screen.queryByText("其他任务")).not.toBeInTheDocument();
   });
 

@@ -54,6 +54,7 @@ export type StageControlAction = {
   requiresHumanApproval: boolean;
   blockedActions: string[];
   nextStepPlan: string;
+  agentExecutionPrompt: string;
 };
 
 function byId<T extends { id: string }>(items: T[], id: string) {
@@ -121,6 +122,49 @@ export function buildNextStepPlanText(stageId: string) {
   ].join("\n");
 }
 
+export function buildAgentExecutionPrompt(stageId: string) {
+  const parts = resolveStageParts(stageId);
+  if (!parts) return "";
+
+  const { stage, project, recipe, playbook } = parts;
+  const requiresHumanApproval = shouldRequireHumanApproval(stage);
+  const approvalBoundary = requiresHumanApproval
+    ? "必须人工确认"
+    : recipe.safeToRunAutomatically
+      ? "允许读取本地资料、生成分析、生成计划和复制命令"
+      : "命令执行前需要人工复核";
+
+  return [
+    "# 外贸工作流 Agent 执行指令",
+    "",
+    "执行角色：Codex / 本地 Agent",
+    `阶段：${stage.title}`,
+    `负责项目：${project.name}`,
+    `项目路径：${project.localPath}`,
+    `推荐 playbook：${playbook.title}`,
+    `推荐命令：${commandFor(recipe)}`,
+    `审批边界：${approvalBoundary}`,
+    "",
+    "允许动作：",
+    "- 读取本地项目文件、配置、文档和已有导出。",
+    "- 生成分析、计划、草稿、检查清单、预演任务和产物登记任务。",
+    "- 复制命令或给出人工可执行步骤。",
+    "",
+    "禁止动作：不得真实发送邮件、不得批量群发、不得发布网站/GEO/阿里/社媒内容、不得删除或覆盖客户数据、不得变更授权或客户权益。",
+    "",
+    "执行要求：",
+    `1. 先确认输入是否满足：${stage.requiredInput.join(" / ")}。`,
+    `2. 若要运行命令，只能在人工确认后使用：${commandFor(recipe)}。`,
+    "3. 涉及发送、群发、发布、删除覆盖或授权变更时，停止并生成审批待办。",
+    "4. 把结果写成可回看的摘要，并标明证据、风险、下一步。",
+    "",
+    "输出要求：",
+    `- 预期输出：${stage.expectedOutput.join(", ")}`,
+    "- 执行摘要：说明做了什么、没有做什么、还需要谁确认。",
+    "- 下一步建议：给出可复制的下一步命令或人工审批项。",
+  ].join("\n");
+}
+
 export function getStageControlAction(stageId: string): StageControlAction | null {
   const parts = resolveStageParts(stageId);
   if (!parts) return null;
@@ -136,6 +180,7 @@ export function getStageControlAction(stageId: string): StageControlAction | nul
     requiresHumanApproval: shouldRequireHumanApproval(stage),
     blockedActions: project.blockedActions,
     nextStepPlan: buildNextStepPlanText(stage.id),
+    agentExecutionPrompt: buildAgentExecutionPrompt(stage.id),
   };
 }
 
@@ -144,4 +189,3 @@ export function listStageControlActions() {
     .map((stage) => getStageControlAction(stage.id))
     .filter((action): action is StageControlAction => Boolean(action));
 }
-
