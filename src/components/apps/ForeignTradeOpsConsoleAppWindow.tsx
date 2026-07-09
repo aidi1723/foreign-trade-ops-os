@@ -1,7 +1,19 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Archive, CheckCircle2, Clock3, FolderKanban, MapPinned, PlaySquare, Radio } from "lucide-react";
+import {
+  AlertTriangle,
+  Archive,
+  CheckCircle2,
+  Clipboard,
+  Clock3,
+  ExternalLink,
+  FileText,
+  FolderKanban,
+  MapPinned,
+  PlaySquare,
+  Radio,
+} from "lucide-react";
 
 import type { AppWindowProps } from "@/apps/types";
 import { AppWindowShell } from "@/components/windows/AppWindowShell";
@@ -27,9 +39,10 @@ import {
   type WorkflowStageRunState,
 } from "@/lib/workflow-runs";
 
-type TabId = "runs" | "overview" | "projects" | "playbooks" | "recipes" | "approvals" | "artifacts";
+type TabId = "console" | "runs" | "overview" | "projects" | "playbooks" | "recipes" | "approvals" | "artifacts";
 
 const tabs: Array<{ id: TabId; label: string }> = [
+  { id: "console", label: "总控台" },
   { id: "runs", label: "执行追踪" },
   { id: "overview", label: "流程总览" },
   { id: "projects", label: "项目地图" },
@@ -86,7 +99,7 @@ function modeClassName(mode: ExecutionMode) {
 }
 
 export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
-  const [activeTab, setActiveTab] = useState<TabId>("runs");
+  const [activeTab, setActiveTab] = useState<TabId>("console");
   const [selectedPlaybookId, setSelectedPlaybookId] = useState(foreignTradePlaybooks[0]?.id ?? "");
   const [workflowRuns, setWorkflowRuns] = useState<WorkflowRunRecord[]>([]);
   const summary = useMemo(
@@ -133,6 +146,11 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   const completeSelectedWorkflow = () => {
     if (!selectedRun) return;
     completeWorkflowRun(selectedRun.id);
+  };
+
+  const copyText = (text: string) => {
+    if (typeof navigator === "undefined" || !navigator.clipboard) return;
+    void navigator.clipboard.writeText(text);
   };
 
   return (
@@ -182,6 +200,18 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
         </header>
 
         <main className="min-h-0 flex-1 overflow-auto px-6 py-5">
+          {activeTab === "console" ? (
+            <ConsoleHome
+              onShowProjects={() => setActiveTab("projects")}
+              onShowWorkflow={() => setActiveTab("overview")}
+              onShowApprovals={() => setActiveTab("approvals")}
+              onCopyText={copyText}
+              onGeneratePlan={(playbookId) => {
+                setSelectedPlaybookId(playbookId);
+                setActiveTab("runs");
+              }}
+            />
+          ) : null}
           {activeTab === "runs" ? (
             <WorkflowRuns
               selectedPlaybookId={selectedPlaybookId}
@@ -210,6 +240,206 @@ function SummaryMetric({ label, value }: { label: string; value: number }) {
       <div className="text-lg font-semibold text-white">{value}</div>
       <div className="text-xs text-slate-400">{label}</div>
     </div>
+  );
+}
+
+const cockpitProjects = foreignTradeProjects.filter((project) => project.id !== "agentcore-os");
+
+const stagePlaybookMap: Record<string, string> = {
+  "find-leads": "google-maps-lead-qualification",
+  "clean-leads": "clean-list-for-outreach",
+  "enrich-intelligence": "buyer-intelligence-before-outreach",
+  "score-prioritize": "google-maps-lead-qualification",
+  "prepare-outreach": "cold-email-campaign-pack",
+  "approve-send": "cold-email-campaign-pack",
+  "grow-content": "geo-content-plan",
+  "review-assetize": "clean-list-for-outreach",
+};
+
+function getCockpitProjectName(name: string) {
+  if (name === "阿里国际站运营") return "客服系统 / 阿里国际站运营";
+  return name;
+}
+
+function getCommandForStage(stageId: string) {
+  if (stageId === "grow-content") return recipes.find((recipe) => recipe.id === "verify-geo-mvp")?.command ?? "npm run check";
+  if (stageId === "enrich-intelligence") return recipes.find((recipe) => recipe.id === "verify-osint")?.command ?? "bash scripts/verify.sh";
+  return recipes[0]?.command ?? "npm run dev";
+}
+
+function ConsoleHome({
+  onShowProjects,
+  onShowWorkflow,
+  onShowApprovals,
+  onCopyText,
+  onGeneratePlan,
+}: {
+  onShowProjects: () => void;
+  onShowWorkflow: () => void;
+  onShowApprovals: () => void;
+  onCopyText: (text: string) => void;
+  onGeneratePlan: (playbookId: string) => void;
+}) {
+  return (
+    <section className="grid gap-4">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(360px,0.9fr)]">
+        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-white">项目地图</h3>
+              <p className="mt-1 text-sm leading-6 text-slate-300">
+                当前外贸工作流先接管这些已有项目的职责边界，不在 MVP 内重写它们。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onShowProjects}
+              className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+            >
+              <FileText className="h-4 w-4" />
+              查看说明
+            </button>
+          </div>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            {cockpitProjects.map((project) => (
+              <article key={project.id} className="rounded-md border border-white/10 bg-slate-950/50 p-3">
+                <div className="text-sm font-semibold text-white">{getCockpitProjectName(project.name)}</div>
+                <p className="mt-2 text-sm leading-6 text-slate-300">{project.responsibility}</p>
+                <p className="mt-2 break-all font-mono text-xs text-slate-500">{project.localPath}</p>
+                <button
+                  type="button"
+                  onClick={() => onCopyText(project.localPath)}
+                  className="mt-3 inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  打开项目
+                </button>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        <section className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="text-base font-semibold text-white">流程编排</h3>
+              <p className="mt-1 text-sm leading-6 text-slate-300">
+                找客户 -&gt; 清洗 -&gt; 背调 -&gt; 分级 -&gt; 开发信 -&gt; 群发/人工发送 -&gt; GEO/阿里内容增长。
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onShowWorkflow}
+              className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+            >
+              <FileText className="h-4 w-4" />
+              查看说明
+            </button>
+          </div>
+          <div className="mt-4 grid gap-2">
+            {workflowStages.map((stage, index) => (
+              <div key={stage.id} className="flex items-center gap-3 rounded-md border border-white/10 bg-slate-950/50 p-3">
+                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-cyan-300/30 bg-cyan-300/10 text-xs font-semibold text-cyan-100">
+                  {index + 1}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-white">{stage.title}</div>
+                  <div className="mt-1 text-xs text-slate-400">{stage.ownerModule}</div>
+                </div>
+                <span className={`shrink-0 rounded-md border px-2 py-1 text-[11px] ${modeClassName(stage.executionMode)}`}>
+                  {modeLabel(stage.executionMode)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      </div>
+
+      <section className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
+        <div>
+          <h3 className="text-base font-semibold text-white">任务入口</h3>
+          <p className="mt-1 text-sm leading-6 text-slate-300">
+            每个节点先提供可控入口：查看说明、打开项目路径、复制命令、生成下一步计划。真实外发和发布仍走审批。
+          </p>
+        </div>
+        <div className="mt-4 grid gap-3">
+          {workflowStages.map((stage) => (
+            <article key={stage.id} className="rounded-md border border-white/10 bg-slate-950/50 p-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-white">{stage.title}</div>
+                  <p className="mt-1 text-sm leading-6 text-slate-300">{stage.mvpAction}</p>
+                </div>
+                <span className={`rounded-md border px-2.5 py-1 text-xs ${modeClassName(stage.executionMode)}`}>
+                  {modeLabel(stage.executionMode)}
+                </span>
+              </div>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={onShowWorkflow}
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  查看说明
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCopyText(stage.ownerModule)}
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  打开项目
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCopyText(getCommandForStage(stage.id))}
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-2.5 text-xs text-slate-100 transition hover:bg-white/10"
+                >
+                  <Clipboard className="h-3.5 w-3.5" />
+                  复制执行命令
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onGeneratePlan(stagePlaybookMap[stage.id] ?? foreignTradePlaybooks[0]?.id ?? "")}
+                  className="inline-flex h-8 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-2.5 text-xs text-cyan-100 transition hover:bg-cyan-300/15"
+                >
+                  <PlaySquare className="h-3.5 w-3.5" />
+                  生成下一步计划
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-amber-400/20 bg-amber-400/10 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-amber-50">审批边界</h3>
+            <p className="mt-1 text-sm leading-6 text-amber-100/80">
+              可以自动跑：读取本地资料、生成分析、生成草稿、生成计划、复制命令。必须人工确认：邮件发送、批量群发、真实客户回复、网站/GEO/阿里内容发布、授权变更、删除或覆盖客户数据。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onShowApprovals}
+            className="inline-flex h-9 items-center gap-2 rounded-md border border-amber-300/30 bg-amber-300/10 px-3 text-sm text-amber-50 transition hover:bg-amber-300/15"
+          >
+            <AlertTriangle className="h-4 w-4" />
+            查看说明
+          </button>
+        </div>
+        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          {approvalRules.map((rule) => (
+            <div key={rule.id} className="rounded-md border border-amber-300/20 bg-slate-950/40 p-3">
+              <div className="text-sm font-semibold text-amber-50">{rule.action}</div>
+              <p className="mt-2 text-xs leading-5 text-amber-100/75">{rule.reason}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+    </section>
   );
 }
 

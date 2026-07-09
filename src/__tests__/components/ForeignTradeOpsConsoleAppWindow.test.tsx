@@ -32,6 +32,25 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     onClose: vi.fn(),
   };
 
+  it("shows the required cockpit sections on the first screen", () => {
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    expect(screen.getByRole("heading", { name: "项目地图" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "流程编排" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "任务入口" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "审批边界" })).toBeInTheDocument();
+    expect(screen.getAllByText(/地图采集/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/群发工具/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/情报官/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/GEO/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/阿里国际站运营/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Agently Mail/).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "查看说明" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "打开项目" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "复制执行命令" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "生成下一步计划" }).length).toBeGreaterThan(0);
+  });
+
   it("starts the selected foreign trade playbook as a standard workflow run", () => {
     workflowRunMocks.startWorkflowRun.mockClear();
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
