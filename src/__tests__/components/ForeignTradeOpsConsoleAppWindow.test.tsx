@@ -490,4 +490,62 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
     expect(screen.getByRole("status")).toHaveTextContent("已生成字段检查任务");
   });
+
+  it("validates a local CSV header against a data contract without exposing row content", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/data-contracts/validate")) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              result: {
+                ok: true,
+                status: "invalid",
+                contractId: "lead",
+                contractTitle: "Lead 客户线索",
+                filePath: "/tmp/leads.csv",
+                headers: ["lead_id", "source", "company_name", "unexpected_column"],
+                expectedFields: ["lead_id", "source", "company_name", "country"],
+                requiredFields: ["lead_id", "source", "company_name", "country"],
+                missingFields: ["country"],
+                missingRequiredFields: ["country"],
+                extraHeaders: ["unexpected_column"],
+                rowContentInspected: false,
+                message: "缺少必填字段：country",
+                checkedAt: 1,
+              },
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({ ok: true, health: [] }),
+        };
+      }),
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const leadContract =
+      screen
+        .getByRole("heading", { name: "Lead 客户线索" })
+        .closest("article") ?? null;
+    expect(leadContract).not.toBeNull();
+
+    const contractActions = within(leadContract as HTMLElement);
+    fireEvent.change(contractActions.getByLabelText("Lead 客户线索 CSV 路径"), {
+      target: { value: "/tmp/leads.csv" },
+    });
+    fireEvent.click(contractActions.getByRole("button", { name: "检查 CSV 表头" }));
+
+    await waitFor(() => {
+      expect(contractActions.getByText("缺少必填字段：country")).toBeInTheDocument();
+    });
+    expect(contractActions.getByText("额外字段：unexpected_column")).toBeInTheDocument();
+    expect(screen.queryByText("secret")).not.toBeInTheDocument();
+  });
 });

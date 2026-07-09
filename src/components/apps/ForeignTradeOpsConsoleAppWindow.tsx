@@ -19,6 +19,7 @@ import type { AppWindowProps } from "@/apps/types";
 import { AppToast } from "@/components/AppToast";
 import { AppWindowShell } from "@/components/windows/AppWindowShell";
 import { useTimedToast } from "@/hooks/useTimedToast";
+import type { DataContractValidationResult } from "@/lib/server/foreign-trade-data-contract-validator";
 import type { ForeignTradeArtifactHealth } from "@/lib/server/foreign-trade-artifact-health";
 import type { ForeignTradeProjectHealth } from "@/lib/server/foreign-trade-project-health";
 import {
@@ -1236,71 +1237,146 @@ function DataContracts({
   onCopyText: (text: string, successMessage?: string) => void;
   onCreateDataContractTask: (contract: DataContract) => void;
 }) {
+  const [csvPathByContractId, setCsvPathByContractId] = useState<Record<string, string>>({});
+  const [validationByContractId, setValidationByContractId] = useState<Record<string, DataContractValidationResult>>({});
+  const [validatingContractId, setValidatingContractId] = useState<string | null>(null);
+
+  const validateCsvHeader = async (contract: DataContract) => {
+    const filePath = csvPathByContractId[contract.id]?.trim();
+    if (!filePath) return;
+    setValidatingContractId(contract.id);
+    try {
+      const res = await fetch("/api/runtime/foreign-trade/data-contracts/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contractId: contract.id, filePath }),
+      });
+      if (!res.ok) return;
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        result?: DataContractValidationResult;
+      };
+      if (!payload.ok || !payload.result) return;
+      setValidationByContractId((current) => ({
+        ...current,
+        [contract.id]: payload.result as DataContractValidationResult,
+      }));
+    } finally {
+      setValidatingContractId(null);
+    }
+  };
+
   return (
     <section className="grid gap-4">
-      {dataContracts.map((contract) => (
-        <article key={contract.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h3 className="text-base font-semibold text-white">{contract.title}</h3>
-              <p className="mt-1 text-sm leading-6 text-slate-300">{contract.useInWorkflow}</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                <span className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300">
-                  阶段：{contract.ownerStage}
-                </span>
-                <span className="rounded-md border border-cyan-400/30 bg-cyan-400/10 px-2 py-1 text-[11px] text-cyan-100">
-                  {contract.fileTypes.join(" / ")}
-                </span>
+      {dataContracts.map((contract) => {
+        const validation = validationByContractId[contract.id];
+        return (
+          <article key={contract.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold text-white">{contract.title}</h3>
+                <p className="mt-1 text-sm leading-6 text-slate-300">{contract.useInWorkflow}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <span className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300">
+                    阶段：{contract.ownerStage}
+                  </span>
+                  <span className="rounded-md border border-cyan-400/30 bg-cyan-400/10 px-2 py-1 text-[11px] text-cyan-100">
+                    {contract.fileTypes.join(" / ")}
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => onCopyText(buildDataContractCsvHeader(contract.id), "已复制 CSV 表头")}
+                  className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+                >
+                  <Clipboard className="h-4 w-4" />
+                  复制 CSV 表头
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCopyText(buildDataContractJsonTemplate(contract.id), "已复制 JSON 模板")}
+                  className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+                >
+                  <Clipboard className="h-4 w-4" />
+                  复制 JSON 模板
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCreateDataContractTask(contract)}
+                  className="inline-flex h-9 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-sm text-cyan-100 transition hover:bg-cyan-300/15"
+                >
+                  <FileText className="h-4 w-4" />
+                  生成字段检查任务
+                </button>
               </div>
             </div>
-            <div className="flex flex-wrap justify-end gap-2">
+
+            <div className="mt-4 grid gap-3 rounded-md border border-white/10 bg-slate-950/50 p-3 md:grid-cols-[minmax(0,1fr)_auto]">
+              <label className="min-w-0 text-xs text-slate-400">
+                {contract.title} CSV 路径
+                <input
+                  value={csvPathByContractId[contract.id] ?? ""}
+                  onChange={(event) =>
+                    setCsvPathByContractId((current) => ({
+                      ...current,
+                      [contract.id]: event.target.value,
+                    }))
+                  }
+                  placeholder="/Volumes/MacSSD/.../leads.csv"
+                  className="mt-2 h-10 w-full rounded-md border border-white/10 bg-slate-950 px-3 font-mono text-sm text-slate-100 outline-none transition placeholder:text-slate-600 focus:border-cyan-300"
+                />
+              </label>
               <button
                 type="button"
-                onClick={() => onCopyText(buildDataContractCsvHeader(contract.id), "已复制 CSV 表头")}
-                className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
-              >
-                <Clipboard className="h-4 w-4" />
-                复制 CSV 表头
-              </button>
-              <button
-                type="button"
-                onClick={() => onCopyText(buildDataContractJsonTemplate(contract.id), "已复制 JSON 模板")}
-                className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
-              >
-                <Clipboard className="h-4 w-4" />
-                复制 JSON 模板
-              </button>
-              <button
-                type="button"
-                onClick={() => onCreateDataContractTask(contract)}
-                className="inline-flex h-9 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-sm text-cyan-100 transition hover:bg-cyan-300/15"
+                onClick={() => void validateCsvHeader(contract)}
+                disabled={!csvPathByContractId[contract.id]?.trim() || validatingContractId === contract.id}
+                className="inline-flex h-10 items-center justify-center gap-2 self-end rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-sm text-cyan-100 transition hover:bg-cyan-300/15 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
               >
                 <FileText className="h-4 w-4" />
-                生成字段检查任务
+                {validatingContractId === contract.id ? "检查中" : "检查 CSV 表头"}
               </button>
             </div>
-          </div>
-          <div className="mt-4 overflow-hidden rounded-md border border-white/10 bg-slate-950/50">
-            <div className="grid grid-cols-[minmax(130px,0.8fr)_80px_minmax(0,1.7fr)] border-b border-white/10 px-3 py-2 text-xs text-slate-400">
-              <span>字段</span>
-              <span>必填</span>
-              <span>说明</span>
-            </div>
-            {contract.fields.map((field) => (
-              <div
-                key={field.key}
-                className="grid grid-cols-[minmax(130px,0.8fr)_80px_minmax(0,1.7fr)] gap-3 border-b border-white/5 px-3 py-2 text-sm last:border-b-0"
-              >
-                <span className="break-all font-mono text-cyan-100">{field.key}</span>
-                <span className={field.required ? "text-amber-100" : "text-slate-400"}>
-                  {field.required ? "必填" : "可选"}
-                </span>
-                <span className="text-slate-300">{field.description}</span>
+
+            {validation ? (
+              <div className="mt-3 rounded-md border border-white/10 bg-slate-950/50 p-3 text-sm">
+                <div className={validation.status === "valid" ? "text-emerald-100" : "text-amber-100"}>
+                  {validation.message}
+                </div>
+                {validation.extraHeaders.length ? (
+                  <div className="mt-2 text-slate-300">
+                    额外字段：{validation.extraHeaders.join(", ")}
+                  </div>
+                ) : null}
+                <div className="mt-2 text-xs text-slate-500">
+                  只检查 CSV 第一行表头，不读取数据行内容。
+                </div>
               </div>
-            ))}
-          </div>
-        </article>
-      ))}
+            ) : null}
+
+            <div className="mt-4 overflow-hidden rounded-md border border-white/10 bg-slate-950/50">
+              <div className="grid grid-cols-[minmax(130px,0.8fr)_80px_minmax(0,1.7fr)] border-b border-white/10 px-3 py-2 text-xs text-slate-400">
+                <span>字段</span>
+                <span>必填</span>
+                <span>说明</span>
+              </div>
+              {contract.fields.map((field) => (
+                <div
+                  key={field.key}
+                  className="grid grid-cols-[minmax(130px,0.8fr)_80px_minmax(0,1.7fr)] gap-3 border-b border-white/5 px-3 py-2 text-sm last:border-b-0"
+                >
+                  <span className="break-all font-mono text-cyan-100">{field.key}</span>
+                  <span className={field.required ? "text-amber-100" : "text-slate-400"}>
+                    {field.required ? "必填" : "可选"}
+                  </span>
+                  <span className="text-slate-300">{field.description}</span>
+                </div>
+              ))}
+            </div>
+          </article>
+        );
+      })}
     </section>
   );
 }
