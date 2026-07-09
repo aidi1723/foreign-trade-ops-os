@@ -5,6 +5,7 @@ export const modes: ModeManifest[] = [
     id: "default",
     name: "默认桌面",
     desktopApps: [
+      "foreign_trade_ops",
       "industry_hub",
       "recruiting_desk",
       "project_ops",
@@ -39,6 +40,7 @@ export const modes: ModeManifest[] = [
       "settings",
     ],
     dockApps: [
+      "foreign_trade_ops",
       "solo_ops",
       "industry_hub",
       "media_ops",
@@ -55,6 +57,7 @@ export const modes: ModeManifest[] = [
     id: "creator",
     name: "AI 文案",
     desktopApps: [
+      "foreign_trade_ops",
       "industry_hub",
       "recruiting_desk",
       "project_ops",
@@ -89,6 +92,7 @@ export const modes: ModeManifest[] = [
       "settings",
     ],
     dockApps: [
+      "foreign_trade_ops",
       "solo_ops",
       "industry_hub",
       "media_ops",
@@ -105,6 +109,7 @@ export const modes: ModeManifest[] = [
     id: "solo",
     name: "工作流",
     desktopApps: [
+      "foreign_trade_ops",
       "industry_hub",
       "recruiting_desk",
       "project_ops",
@@ -139,6 +144,7 @@ export const modes: ModeManifest[] = [
       "settings",
     ],
     dockApps: [
+      "foreign_trade_ops",
       "solo_ops",
       "industry_hub",
       "media_ops",

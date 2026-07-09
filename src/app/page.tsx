@@ -25,6 +25,7 @@ import { getApp, listApps } from "@/apps/registry";
 import { StatusClock } from "@/components/StatusClock";
 import { SystemTrayWindows } from "@/components/SystemTrayWindows";
 import { PublishQueueRunner } from "@/components/PublishQueueRunner";
+import { ForeignTradeLaunchPanel } from "@/components/ForeignTradeLaunchPanel";
 import { requestOpenClawAgent } from "@/lib/openclaw-agent-client";
 import {
   getAppDisplayName,
@@ -430,6 +431,7 @@ export default function Home() {
           className="h-full overflow-hidden"
         >
           <div className="mx-auto h-full max-w-[1280px]">
+            <ForeignTradeLaunchPanel onOpenConsole={() => openApp("foreign_trade_ops")} />
             <SolutionCenterPanel
               language={interfaceLanguage}
               activeProvider={activeProvider}
@@ -588,4 +590,3 @@ export default function Home() {
     </div>
   );
 }
-

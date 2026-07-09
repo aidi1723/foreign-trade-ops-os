@@ -178,42 +178,45 @@ export function LanguageWelcomeCard({
   ];
 
   return (
-    <div className="absolute inset-0 z-[120] flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm">
-      <div className="w-full max-w-2xl rounded-[32px] border border-white/15 bg-[#0b0f18]/75 p-6 text-white shadow-2xl backdrop-blur-2xl sm:p-8">
+    <div
+      data-testid="language-welcome-panel"
+      className="pointer-events-none absolute inset-x-3 bottom-4 z-[120] flex justify-end sm:inset-x-5"
+    >
+      <div className="pointer-events-auto w-full max-w-xl rounded-lg border border-slate-200 bg-white p-4 text-slate-950 shadow-2xl sm:p-5">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <div className="text-sm font-semibold uppercase tracking-[0.18em] text-white/45">
+            <div className="text-xs font-semibold uppercase text-cyan-700">
               {copy.eyebrow}
             </div>
-            <div className="mt-2 text-2xl font-bold text-white">{copy.title}</div>
-            <div className="mt-2 text-sm text-white/70">
+            <div className="mt-1 text-lg font-semibold text-slate-950">{copy.title}</div>
+            <div className="mt-1 text-sm leading-6 text-slate-600">
               {copy.desc}
             </div>
           </div>
-          <div className="rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white/65">
+          <div className="rounded-md border border-cyan-200 bg-cyan-50 px-2.5 py-1.5 text-xs font-semibold text-cyan-700">
             {copy.badge}
           </div>
         </div>
 
-        <div className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
           {items.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => onSelect(item.id)}
-              className="rounded-3xl border border-white/15 bg-white/5 p-5 text-left transition-colors hover:bg-white/10"
+              className="rounded-md border border-slate-200 bg-slate-50 p-3 text-left transition-colors hover:border-cyan-300 hover:bg-cyan-50"
             >
-              <div className="text-lg font-semibold text-white">{item.title}</div>
-              <div className="mt-2 text-sm text-white/65">{item.desc}</div>
+              <div className="text-sm font-semibold text-slate-950">{item.title}</div>
+              <div className="mt-1 text-xs leading-5 text-slate-600">{item.desc}</div>
             </button>
           ))}
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-3">
+        <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
             onClick={onOpenSettings}
-            className="rounded-2xl border border-white/15 bg-white/5 px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-white/10"
+            className="rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-50"
           >
             {customLanguageLabel.trim() || getShellLabel("customLanguage", welcomeLanguage)}
           </button>

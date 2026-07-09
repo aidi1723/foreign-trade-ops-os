@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
-import { ModeSwitcher, AgentCoreBrand } from "@/components/ShellUI";
+import { ModeSwitcher, AgentCoreBrand, LanguageWelcomeCard } from "@/components/ShellUI";
 
 vi.mock("next/image", () => ({
   default: ({ alt, ...props }: any) => <img alt={alt} {...props} />,
@@ -42,5 +42,20 @@ describe("AgentCoreBrand", () => {
   it("renders brand name", () => {
     render(<AgentCoreBrand />);
     expect(screen.getByText("AgentCore OS")).toBeInTheDocument();
+  });
+});
+
+describe("LanguageWelcomeCard", () => {
+  it("does not block the desktop while asking for language preference", () => {
+    render(
+      <LanguageWelcomeCard
+        customLanguageLabel=""
+        onSelect={vi.fn()}
+        onOpenSettings={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("language-welcome-panel")).toHaveClass("pointer-events-none");
+    expect(screen.getByRole("button", { name: /中文/ })).toBeInTheDocument();
   });
 });
