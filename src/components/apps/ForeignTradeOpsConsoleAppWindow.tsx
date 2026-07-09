@@ -17,6 +17,7 @@ import {
 
 import type { AppWindowProps } from "@/apps/types";
 import { AppWindowShell } from "@/components/windows/AppWindowShell";
+import type { ForeignTradeProjectHealth } from "@/lib/server/foreign-trade-project-health";
 import {
   approvalRules,
   artifactTypes,
@@ -41,6 +42,7 @@ import {
 } from "@/lib/workflow-runs";
 
 type TabId = "console" | "runs" | "overview" | "projects" | "playbooks" | "recipes" | "approvals" | "artifacts";
+type ProjectHealthById = Record<string, ForeignTradeProjectHealth>;
 
 const tabs: Array<{ id: TabId; label: string }> = [
   { id: "console", label: "总控台" },
@@ -103,6 +105,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   const [activeTab, setActiveTab] = useState<TabId>("console");
   const [selectedPlaybookId, setSelectedPlaybookId] = useState(foreignTradePlaybooks[0]?.id ?? "");
   const [workflowRuns, setWorkflowRuns] = useState<WorkflowRunRecord[]>([]);
+  const [projectHealthById, setProjectHealthById] = useState<ProjectHealthById>({});
   const summary = useMemo(
     () => ({
       stages: workflowStages.length,
@@ -131,6 +134,35 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     return () => {
       unsubscribe();
       window.removeEventListener("storage", sync);
+    };
+  }, [props.state]);
+
+  useEffect(() => {
+    if (props.state !== "open" && props.state !== "opening") return;
+    let cancelled = false;
+
+    const loadProjectHealth = async () => {
+      try {
+        const res = await fetch("/api/runtime/foreign-trade/projects/health", {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const payload = (await res.json()) as {
+          ok?: boolean;
+          health?: ForeignTradeProjectHealth[];
+        };
+        if (cancelled || !payload.ok || !Array.isArray(payload.health)) return;
+        setProjectHealthById(
+          Object.fromEntries(payload.health.map((health) => [health.projectId, health])),
+        );
+      } catch {
+        if (!cancelled) setProjectHealthById({});
+      }
+    };
+
+    void loadProjectHealth();
+    return () => {
+      cancelled = true;
     };
   }, [props.state]);
 
@@ -203,6 +235,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
         <main className="min-h-0 flex-1 overflow-auto px-6 py-5">
           {activeTab === "console" ? (
             <ConsoleHome
+              projectHealthById={projectHealthById}
               onShowProjects={() => setActiveTab("projects")}
               onShowWorkflow={() => setActiveTab("overview")}
               onShowApprovals={() => setActiveTab("approvals")}
@@ -224,7 +257,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
             />
           ) : null}
           {activeTab === "overview" ? <WorkflowOverview /> : null}
-          {activeTab === "projects" ? <ProjectMap /> : null}
+          {activeTab === "projects" ? <ProjectMap projectHealthById={projectHealthById} /> : null}
           {activeTab === "playbooks" ? <Playbooks /> : null}
           {activeTab === "recipes" ? <Recipes /> : null}
           {activeTab === "approvals" ? <Approvals /> : null}
@@ -253,13 +286,30 @@ function getCockpitProjectName(name: string) {
   return name;
 }
 
+function projectHealthClassName(status?: ForeignTradeProjectHealth["status"]) {
+  if (status === "ready") return "border-emerald-400/30 bg-emerald-400/10 text-emerald-100";
+  if (status === "degraded") return "border-amber-400/40 bg-amber-400/10 text-amber-100";
+  if (status === "missing") return "border-rose-400/40 bg-rose-400/10 text-rose-100";
+  return "border-white/10 bg-white/5 text-slate-300";
+}
+
+function ProjectHealthBadge({ health }: { health?: ForeignTradeProjectHealth }) {
+  return (
+    <span className={`inline-flex rounded-md border px-2 py-1 text-[11px] ${projectHealthClassName(health?.status)}`}>
+      {health?.message ?? "未检查"}
+    </span>
+  );
+}
+
 function ConsoleHome({
+  projectHealthById,
   onShowProjects,
   onShowWorkflow,
   onShowApprovals,
   onCopyText,
   onGeneratePlan,
 }: {
+  projectHealthById: ProjectHealthById;
   onShowProjects: () => void;
   onShowWorkflow: () => void;
   onShowApprovals: () => void;
@@ -289,7 +339,10 @@ function ConsoleHome({
           <div className="mt-4 grid gap-3 md:grid-cols-2">
             {cockpitProjects.map((project) => (
               <article key={project.id} className="rounded-md border border-white/10 bg-slate-950/50 p-3">
-                <div className="text-sm font-semibold text-white">{getCockpitProjectName(project.name)}</div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-white">{getCockpitProjectName(project.name)}</div>
+                  <ProjectHealthBadge health={projectHealthById[project.id]} />
+                </div>
                 <p className="mt-2 text-sm leading-6 text-slate-300">{project.responsibility}</p>
                 <p className="mt-2 break-all font-mono text-xs text-slate-500">{project.localPath}</p>
                 <button
@@ -632,17 +685,20 @@ function WorkflowOverview() {
   );
 }
 
-function ProjectMap() {
+function ProjectMap({ projectHealthById }: { projectHealthById: ProjectHealthById }) {
   return (
     <section className="grid gap-4 md:grid-cols-2">
       {foreignTradeProjects.map((project) => (
         <article key={project.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
-          <div className="flex items-start gap-3">
-            <MapPinned className="mt-1 h-5 w-5 text-cyan-200" />
-            <div>
-              <h3 className="text-base font-semibold text-white">{project.name}</h3>
-              <p className="mt-1 break-all font-mono text-xs text-slate-400">{project.localPath}</p>
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex min-w-0 gap-3">
+              <MapPinned className="mt-1 h-5 w-5 shrink-0 text-cyan-200" />
+              <div className="min-w-0">
+                <h3 className="text-base font-semibold text-white">{project.name}</h3>
+                <p className="mt-1 break-all font-mono text-xs text-slate-400">{project.localPath}</p>
+              </div>
             </div>
+            <ProjectHealthBadge health={projectHealthById[project.id]} />
           </div>
           <p className="mt-3 text-sm leading-6 text-slate-300">{project.responsibility}</p>
           <div className="mt-4 grid gap-3 lg:grid-cols-2">

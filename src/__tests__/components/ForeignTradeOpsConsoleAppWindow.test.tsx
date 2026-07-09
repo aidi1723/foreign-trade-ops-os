@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ForeignTradeOpsConsoleAppWindow } from "@/components/apps/ForeignTradeOpsConsoleAppWindow";
 
@@ -31,6 +31,17 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     onMinimize: vi.fn(),
     onClose: vi.fn(),
   };
+
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise(() => undefined)),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
 
   it("shows the required cockpit sections on the first screen", () => {
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
@@ -98,5 +109,48 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("# 外贸工作流下一步计划"));
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("阶段：审批与发送"));
     expect(screen.getByRole("heading", { name: "启动一次外贸工作流" })).toBeInTheDocument();
+  });
+
+  it("shows project health returned by the local inspection API", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          health: [
+            {
+              projectId: "lead-plugin",
+              projectName: "地图采集 / 智枢获客系统",
+              localPath: "/Volumes/MacSSD/项目开发/地图采集",
+              status: "ready",
+              pathExists: true,
+              checkedIndicators: [],
+              missingIndicators: [],
+              message: "项目可用",
+              checkedAt: 1,
+            },
+            {
+              projectId: "email-tool",
+              projectName: "群发工具",
+              localPath: "/Volumes/MacSSD/项目开发/群发工具",
+              status: "missing",
+              pathExists: false,
+              checkedIndicators: [],
+              missingIndicators: [],
+              message: "项目路径不可用，需要确认本机目录",
+              checkedAt: 1,
+            },
+          ],
+        }),
+      })),
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText("项目可用").length).toBeGreaterThan(0);
+    });
+    expect(screen.getAllByText("项目路径不可用，需要确认本机目录").length).toBeGreaterThan(0);
   });
 });
