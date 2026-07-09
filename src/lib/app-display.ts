@@ -53,6 +53,7 @@ const appNames: Record<AppId, CopySet> = {
   openclaw_console: { zh: "AgentCoreOS 运行时控制台", en: "AgentCoreOS Runtime Console", ja: "AgentCoreOSランタイムコンソール" },
   publisher: { zh: "发布中心", en: "Publisher", ja: "パブリッシャー" },
   solo_ops: { zh: "SoloOps 作战台", en: "SoloOps", ja: "SoloOps" },
+  foreign_trade_ops: { zh: "外贸工作流控制台", en: "Foreign Trade Ops", ja: "貿易ワークフロー" },
   solutions_hub: { zh: "方案库", en: "Solutions Hub", ja: "ソリューションハブ" },
   settings: { zh: "设置", en: "Settings", ja: "設定" },
 };
@@ -103,6 +104,7 @@ export const appCatalog: Array<{ id: AppId; category: AppCategory }> = [
   { id: "meeting_copilot", category: "workflow" },
   { id: "task_manager", category: "workflow" },
   { id: "solo_ops", category: "workflow" },
+  { id: "foreign_trade_ops", category: "workflow" },
   { id: "solutions_hub", category: "workflow" },
   { id: "content_repurposer", category: "content" },
   { id: "media_ops", category: "content" },

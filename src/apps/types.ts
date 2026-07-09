@@ -33,6 +33,7 @@ export type AppId =
   | "openclaw_console"
   | "publisher"
   | "solo_ops"
+  | "foreign_trade_ops"
   | "solutions_hub"
   | "settings";
 

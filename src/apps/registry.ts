@@ -32,6 +32,7 @@ import {
   SearchCheck,
   Globe2,
   Languages,
+  ShipWheel,
 } from "lucide-react";
 import type { AppManifest, AppId } from "@/apps/types";
 
@@ -65,6 +66,7 @@ const TaskManagerAppWindow = dynamic(() => import("@/components/apps/TaskManager
 const ClawRuntimeConsoleAppWindow = dynamic(() => import("@/components/apps/ClawRuntimeConsoleAppWindow").then((m) => m.ClawRuntimeConsoleAppWindow));
 const PublisherAppWindow = dynamic(() => import("@/components/apps/PublisherAppWindow").then((m) => m.PublisherAppWindow));
 const SoloOpsAppWindow = dynamic(() => import("@/components/apps/SoloOpsAppWindow").then((m) => m.SoloOpsAppWindow));
+const ForeignTradeOpsConsoleAppWindow = dynamic(() => import("@/components/apps/ForeignTradeOpsConsoleAppWindow").then((m) => m.ForeignTradeOpsConsoleAppWindow), { loading: () => null });
 const SolutionsHubAppWindow = dynamic(() => import("@/components/apps/SolutionsHubAppWindow").then((m) => m.SolutionsHubAppWindow));
 const SettingsAppWindow = dynamic(() => import("@/components/apps/SettingsAppWindow").then((m) => m.SettingsAppWindow));
 
@@ -306,6 +308,14 @@ const appList: AppManifest[] = [
     name: "SoloOps 作战台",
     icon: BriefcaseBusiness,
     window: SoloOpsAppWindow,
+    desktop: true,
+    dock: true,
+  },
+  {
+    id: "foreign_trade_ops",
+    name: "Foreign Trade Ops",
+    icon: ShipWheel,
+    window: ForeignTradeOpsConsoleAppWindow,
     desktop: true,
     dock: true,
   },
