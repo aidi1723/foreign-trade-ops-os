@@ -25,17 +25,25 @@ import {
   approvalRules,
   artifactTypes,
   buildForeignTradeWorkflowScenario,
+  dataContracts,
   foreignTradePlaybooks,
   foreignTradeProjects,
   recipes,
   workflowStages,
   type ApprovalRule,
   type ArtifactType,
+  type DataContract,
   type ExecutionMode,
   type ForeignTradePlaybook,
   type Recipe,
 } from "@/lib/foreign-trade-workflows";
-import { buildPlaybookAgentPrompt, listStageControlActions } from "@/lib/foreign-trade-control-actions";
+import {
+  buildDataContractCsvHeader,
+  buildDataContractJsonTemplate,
+  buildDataContractTaskDetail,
+  buildPlaybookAgentPrompt,
+  listStageControlActions,
+} from "@/lib/foreign-trade-control-actions";
 import {
   createTask,
   getTasks,
@@ -56,7 +64,16 @@ import {
   type WorkflowStageRunState,
 } from "@/lib/workflow-runs";
 
-type TabId = "console" | "runs" | "overview" | "projects" | "playbooks" | "recipes" | "approvals" | "artifacts";
+type TabId =
+  | "console"
+  | "runs"
+  | "overview"
+  | "projects"
+  | "playbooks"
+  | "recipes"
+  | "approvals"
+  | "artifacts"
+  | "data-contracts";
 type ProjectHealthById = Record<string, ForeignTradeProjectHealth>;
 type ArtifactHealthById = Record<string, ForeignTradeArtifactHealth>;
 
@@ -69,6 +86,7 @@ const tabs: Array<{ id: TabId; label: string }> = [
   { id: "recipes", label: "Recipes" },
   { id: "approvals", label: "审批边界" },
   { id: "artifacts", label: "产物" },
+  { id: "data-contracts", label: "数据合同" },
 ];
 
 function modeLabel(mode: ExecutionMode) {
@@ -336,6 +354,20 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     showToast("已生成产物登记任务", "ok");
   };
 
+  const createDataContractTask = (contract: DataContract) => {
+    createTask({
+      name: `外贸数据合同：${contract.title}`,
+      status: "queued",
+      detail: buildDataContractTaskDetail(contract),
+      workflowScenarioId: "foreign-trade:data-contracts",
+      workflowStageId: `data-contract:${contract.id}`,
+      workflowSource: "foreign-trade-ops",
+      workflowNextStep: `检查字段合同：${contract.title}`,
+      workflowTriggerType: "manual",
+    });
+    showToast("已生成字段检查任务", "ok");
+  };
+
   const copyText = (text: string, successMessage = "已复制到剪贴板") => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
       showToast("复制失败（浏览器权限）", "error");
@@ -447,6 +479,12 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
               artifactHealthById={artifactHealthById}
               onCopyText={copyText}
               onCreateArtifactTask={createArtifactTask}
+            />
+          ) : null}
+          {activeTab === "data-contracts" ? (
+            <DataContracts
+              onCopyText={copyText}
+              onCreateDataContractTask={createDataContractTask}
             />
           ) : null}
         </main>
@@ -1187,6 +1225,82 @@ function Artifacts({
           </article>
         );
       })}
+    </section>
+  );
+}
+
+function DataContracts({
+  onCopyText,
+  onCreateDataContractTask,
+}: {
+  onCopyText: (text: string, successMessage?: string) => void;
+  onCreateDataContractTask: (contract: DataContract) => void;
+}) {
+  return (
+    <section className="grid gap-4">
+      {dataContracts.map((contract) => (
+        <article key={contract.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-base font-semibold text-white">{contract.title}</h3>
+              <p className="mt-1 text-sm leading-6 text-slate-300">{contract.useInWorkflow}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <span className="rounded-md border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-slate-300">
+                  阶段：{contract.ownerStage}
+                </span>
+                <span className="rounded-md border border-cyan-400/30 bg-cyan-400/10 px-2 py-1 text-[11px] text-cyan-100">
+                  {contract.fileTypes.join(" / ")}
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => onCopyText(buildDataContractCsvHeader(contract.id), "已复制 CSV 表头")}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+              >
+                <Clipboard className="h-4 w-4" />
+                复制 CSV 表头
+              </button>
+              <button
+                type="button"
+                onClick={() => onCopyText(buildDataContractJsonTemplate(contract.id), "已复制 JSON 模板")}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+              >
+                <Clipboard className="h-4 w-4" />
+                复制 JSON 模板
+              </button>
+              <button
+                type="button"
+                onClick={() => onCreateDataContractTask(contract)}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-sm text-cyan-100 transition hover:bg-cyan-300/15"
+              >
+                <FileText className="h-4 w-4" />
+                生成字段检查任务
+              </button>
+            </div>
+          </div>
+          <div className="mt-4 overflow-hidden rounded-md border border-white/10 bg-slate-950/50">
+            <div className="grid grid-cols-[minmax(130px,0.8fr)_80px_minmax(0,1.7fr)] border-b border-white/10 px-3 py-2 text-xs text-slate-400">
+              <span>字段</span>
+              <span>必填</span>
+              <span>说明</span>
+            </div>
+            {contract.fields.map((field) => (
+              <div
+                key={field.key}
+                className="grid grid-cols-[minmax(130px,0.8fr)_80px_minmax(0,1.7fr)] gap-3 border-b border-white/5 px-3 py-2 text-sm last:border-b-0"
+              >
+                <span className="break-all font-mono text-cyan-100">{field.key}</span>
+                <span className={field.required ? "text-amber-100" : "text-slate-400"}>
+                  {field.required ? "必填" : "可选"}
+                </span>
+                <span className="text-slate-300">{field.description}</span>
+              </div>
+            ))}
+          </div>
+        </article>
+      ))}
     </section>
   );
 }

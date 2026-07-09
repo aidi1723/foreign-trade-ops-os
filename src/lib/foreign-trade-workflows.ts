@@ -66,6 +66,22 @@ export type ArtifactType = {
   reuseAction: string;
 };
 
+export type DataContractField = {
+  key: string;
+  label: string;
+  required: boolean;
+  description: string;
+};
+
+export type DataContract = {
+  id: string;
+  title: string;
+  ownerStage: string;
+  fileTypes: string[];
+  fields: DataContractField[];
+  useInWorkflow: string;
+};
+
 export const workflowStages: WorkflowStage[] = [
   {
     id: "find-leads",
@@ -368,6 +384,98 @@ export const artifactTypes: ArtifactType[] = [
   { id: "outreach-draft-pack", label: "开发信草稿包", ownerModule: "群发工具", expectedPathPattern: "artifacts/campaigns/*", reuseAction: "进入人工审批" },
   { id: "geo-content-plan", label: "GEO 内容计划", ownerModule: "GEO", expectedPathPattern: "artifacts/geo/*.md", reuseAction: "生成内容或发布任务" },
   { id: "alibaba-publishing-plan", label: "阿里发布计划", ownerModule: "阿里国际站运营", expectedPathPattern: "artifacts/alibaba/*.md", reuseAction: "生成上传表或人工复核" },
+];
+
+export const dataContracts: DataContract[] = [
+  {
+    id: "lead",
+    title: "Lead 客户线索",
+    ownerStage: "找客户",
+    fileTypes: ["CSV", "XLSX"],
+    useInWorkflow: "地图采集或手动导入后的原始客户线索，用于进入清洗流程。",
+    fields: [
+      { key: "lead_id", label: "线索 ID", required: true, description: "本地唯一线索标识。" },
+      { key: "source", label: "来源", required: true, description: "Google Maps、手动导入或其他来源。" },
+      { key: "company_name", label: "公司名", required: true, description: "客户公司原始名称。" },
+      { key: "contact_name", label: "联系人", required: false, description: "联系人姓名，未知可为空。" },
+      { key: "email", label: "邮箱", required: false, description: "原始邮箱地址。" },
+      { key: "phone", label: "电话", required: false, description: "原始电话或 WhatsApp。" },
+      { key: "website", label: "官网", required: false, description: "公司网站 URL。" },
+      { key: "country", label: "国家", required: true, description: "目标市场国家。" },
+      { key: "city", label: "城市", required: false, description: "客户所在城市。" },
+      { key: "product_interest", label: "产品兴趣", required: false, description: "推断或手填的产品方向。" },
+      { key: "source_file", label: "来源文件", required: true, description: "原始导入文件路径或文件名。" },
+      { key: "created_at", label: "创建时间", required: true, description: "线索进入流程的时间。" },
+    ],
+  },
+  {
+    id: "cleaned-lead",
+    title: "Cleaned Lead 清洗后线索",
+    ownerStage: "洗客户",
+    fileTypes: ["CSV", "XLSX"],
+    useInWorkflow: "作为背调、客户分级和开发信活动包的标准输入。",
+    fields: [
+      { key: "lead_id", label: "线索 ID", required: true, description: "继承原始线索 ID。" },
+      { key: "normalized_company_name", label: "标准公司名", required: true, description: "去除噪声后的公司名。" },
+      { key: "normalized_email", label: "标准邮箱", required: false, description: "清洗后的邮箱地址。" },
+      { key: "duplicate_key", label: "去重键", required: true, description: "用于跨表去重的稳定键。" },
+      { key: "duplicate_status", label: "去重状态", required: true, description: "unique、duplicate 或 review。" },
+      { key: "field_quality_score", label: "字段质量分", required: true, description: "字段完整度和可靠性评分。" },
+      { key: "email_validity_status", label: "邮箱有效性", required: false, description: "valid、invalid、unknown 或 risky。" },
+      { key: "cleaning_notes", label: "清洗备注", required: false, description: "清洗过程中的问题和人工复核点。" },
+    ],
+  },
+  {
+    id: "intelligence-result",
+    title: "Intelligence Result 背调结果",
+    ownerStage: "查客户",
+    fileTypes: ["JSON", "Markdown"],
+    useInWorkflow: "为客户分级、开发信个性化和风险判断提供证据。",
+    fields: [
+      { key: "lead_id", label: "线索 ID", required: true, description: "对应客户线索。" },
+      { key: "company_confidence", label: "公司置信度", required: true, description: "公司身份匹配可信度。" },
+      { key: "identity_match_confidence", label: "身份匹配置信度", required: true, description: "官网、邮箱、公开资料是否一致。" },
+      { key: "buyer_intent_score", label: "采购意图分", required: true, description: "客户可能采购意图评分。" },
+      { key: "risk_level", label: "风险等级", required: true, description: "low、medium、high 或 critical。" },
+      { key: "evidence_count", label: "证据数量", required: true, description: "用于结论的公开证据数量。" },
+      { key: "top_evidence", label: "关键证据", required: true, description: "最重要的证据摘要。" },
+      { key: "recommended_next_action", label: "建议下一步", required: true, description: "继续开发、人工复核或放弃。" },
+      { key: "report_path", label: "报告路径", required: true, description: "背调报告本地路径。" },
+    ],
+  },
+  {
+    id: "outreach-draft",
+    title: "Outreach Draft 开发信草稿",
+    ownerStage: "准备开发信",
+    fileTypes: ["JSON", "Markdown"],
+    useInWorkflow: "作为人工审批和群发工具导入前的草稿包。",
+    fields: [
+      { key: "lead_id", label: "线索 ID", required: true, description: "对应收件客户。" },
+      { key: "campaign_id", label: "活动 ID", required: true, description: "开发信活动批次。" },
+      { key: "subject", label: "主题", required: true, description: "待审批邮件主题。" },
+      { key: "body_path", label: "正文路径", required: true, description: "邮件正文草稿文件路径。" },
+      { key: "personalization_basis", label: "个性化依据", required: true, description: "引用的背调证据或客户信息。" },
+      { key: "approval_status", label: "审批状态", required: true, description: "draft、pending、approved 或 rejected。" },
+      { key: "send_status", label: "发送状态", required: true, description: "not_sent、queued、sent、failed 或 skipped。" },
+    ],
+  },
+  {
+    id: "artifact-record",
+    title: "Artifact 产物记录",
+    ownerStage: "复盘与资产化",
+    fileTypes: ["JSON"],
+    useInWorkflow: "把工作流输出沉淀为可回看、可复用的本地资产索引。",
+    fields: [
+      { key: "artifact_id", label: "产物 ID", required: true, description: "本地产物唯一标识。" },
+      { key: "type", label: "产物类型", required: true, description: "raw lead、report、draft pack 等类型。" },
+      { key: "title", label: "标题", required: true, description: "可读产物名称。" },
+      { key: "source_workflow", label: "来源工作流", required: true, description: "创建该产物的流程或 playbook。" },
+      { key: "path", label: "路径", required: true, description: "本地文件或目录路径。" },
+      { key: "created_at", label: "创建时间", required: true, description: "产物创建时间。" },
+      { key: "owner_module", label: "负责模块", required: true, description: "产物归属项目或模块。" },
+      { key: "reuse_action", label: "复用动作", required: true, description: "下一次如何复用该产物。" },
+    ],
+  },
 ];
 
 function mapExecutionModeToWorkflowMode(

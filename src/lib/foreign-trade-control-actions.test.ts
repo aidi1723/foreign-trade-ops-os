@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildAgentExecutionPrompt,
+  buildDataContractCsvHeader,
+  buildDataContractJsonTemplate,
   buildNextStepPlanText,
   buildPlaybookAgentPrompt,
   getStageControlAction,
@@ -75,10 +77,20 @@ describe("foreign trade control actions", () => {
     expect(prompt).toContain("禁止动作：不得真实发送邮件、不得批量群发");
   });
 
+  it("renders copyable data contract templates for local file checks", () => {
+    expect(buildDataContractCsvHeader("lead")).toBe(
+      "lead_id,source,company_name,contact_name,email,phone,website,country,city,product_interest,source_file,created_at",
+    );
+    expect(buildDataContractJsonTemplate("outreach-draft")).toContain('"approval_status": ""');
+    expect(buildDataContractJsonTemplate("outreach-draft")).toContain('"send_status": ""');
+  });
+
   it("returns null for unknown stages instead of inventing actions", () => {
     expect(getStageControlAction("unknown")).toBeNull();
     expect(buildNextStepPlanText("unknown")).toBe("");
     expect(buildAgentExecutionPrompt("unknown")).toBe("");
     expect(buildPlaybookAgentPrompt("unknown")).toBe("");
+    expect(buildDataContractCsvHeader("unknown")).toBe("");
+    expect(buildDataContractJsonTemplate("unknown")).toBe("");
   });
 });

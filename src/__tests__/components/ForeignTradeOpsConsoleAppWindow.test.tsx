@@ -452,4 +452,42 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     });
     expect(screen.getByText("artifacts/leads/sample.csv")).toBeInTheDocument();
   });
+
+  it("copies data contract templates and creates local field check tasks", () => {
+    workflowRunMocks.createTask.mockClear();
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const leadContract =
+      screen
+        .getByRole("heading", { name: "Lead 客户线索" })
+        .closest("article") ?? null;
+
+    expect(leadContract).not.toBeNull();
+    const contractActions = within(leadContract as HTMLElement);
+    fireEvent.click(contractActions.getByRole("button", { name: "复制 CSV 表头" }));
+    expect(writeText).toHaveBeenLastCalledWith(
+      "lead_id,source,company_name,contact_name,email,phone,website,country,city,product_interest,source_file,created_at",
+    );
+
+    fireEvent.click(contractActions.getByRole("button", { name: "生成字段检查任务" }));
+    expect(workflowRunMocks.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "外贸数据合同：Lead 客户线索",
+        status: "queued",
+        workflowSource: "foreign-trade-ops",
+        workflowScenarioId: "foreign-trade:data-contracts",
+        workflowStageId: "data-contract:lead",
+        workflowNextStep: "检查字段合同：Lead 客户线索",
+        workflowTriggerType: "manual",
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("已生成字段检查任务");
+  });
 });

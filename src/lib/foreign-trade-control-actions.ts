@@ -1,8 +1,10 @@
 import {
+  dataContracts,
   foreignTradePlaybooks,
   foreignTradeProjects,
   recipes,
   workflowStages,
+  type DataContract,
   type ForeignTradePlaybook,
   type ForeignTradeProject,
   type Recipe,
@@ -59,6 +61,10 @@ export type StageControlAction = {
 
 function byId<T extends { id: string }>(items: T[], id: string) {
   return items.find((item) => item.id === id) ?? null;
+}
+
+function getDataContract(contractId: string) {
+  return byId(dataContracts, contractId);
 }
 
 function resolveStageParts(stageId: string) {
@@ -217,6 +223,47 @@ function modeLabelForPrompt(mode: WorkflowStage["executionMode"]) {
   if (mode === "ai-assisted") return "AI 辅助";
   if (mode === "approval-required") return "必须审批";
   return "未来自动化";
+}
+
+export function buildDataContractCsvHeader(contractId: string) {
+  const contract = getDataContract(contractId);
+  if (!contract) return "";
+  return contract.fields.map((field) => field.key).join(",");
+}
+
+export function buildDataContractJsonTemplate(contractId: string) {
+  const contract = getDataContract(contractId);
+  if (!contract) return "";
+
+  const template = contract.fields.reduce<Record<string, string>>((result, field) => {
+    result[field.key] = "";
+    return result;
+  }, {});
+  return JSON.stringify(template, null, 2);
+}
+
+export function buildDataContractTaskDetail(contract: DataContract) {
+  return [
+    "# 外贸数据合同检查任务",
+    "",
+    `数据合同：${contract.title}`,
+    `对应阶段：${contract.ownerStage}`,
+    `文件类型：${contract.fileTypes.join(", ")}`,
+    `用途：${contract.useInWorkflow}`,
+    "",
+    "必填字段：",
+    ...contract.fields
+      .filter((field) => field.required)
+      .map((field) => `- ${field.key}：${field.description}`),
+    "",
+    "CSV 表头：",
+    buildDataContractCsvHeader(contract.id),
+    "",
+    "JSON 模板：",
+    buildDataContractJsonTemplate(contract.id),
+    "",
+    "边界：只检查字段合同和生成模板，不读取真实客户隐私内容，不删除、覆盖或外发任何数据。",
+  ].join("\n");
 }
 
 export function getStageControlAction(stageId: string): StageControlAction | null {

@@ -3,6 +3,7 @@ import {
   approvalRules,
   artifactTypes,
   buildForeignTradeWorkflowScenario,
+  dataContracts,
   foreignTradePlaybooks,
   foreignTradeProjects,
   workflowStages,
@@ -51,6 +52,29 @@ describe("foreign trade workflow metadata", () => {
     expect(artifactIds.has("outreach-draft-pack")).toBe(true);
     expect(artifactIds.has("geo-content-plan")).toBe(true);
     expect(artifactIds.has("alibaba-publishing-plan")).toBe(true);
+  });
+
+  it("defines data contracts for files passed between foreign trade stages", () => {
+    const contractsById = new Map(dataContracts.map((contract) => [contract.id, contract]));
+
+    expect(contractsById.get("lead")?.fields.map((field) => field.key)).toEqual([
+      "lead_id",
+      "source",
+      "company_name",
+      "contact_name",
+      "email",
+      "phone",
+      "website",
+      "country",
+      "city",
+      "product_interest",
+      "source_file",
+      "created_at",
+    ]);
+    expect(contractsById.get("cleaned-lead")?.fields.map((field) => field.key)).toContain("normalized_email");
+    expect(contractsById.get("intelligence-result")?.fields.map((field) => field.key)).toContain("buyer_intent_score");
+    expect(contractsById.get("outreach-draft")?.fields.map((field) => field.key)).toContain("approval_status");
+    expect(contractsById.get("artifact-record")?.fields.map((field) => field.key)).toContain("reuse_action");
   });
 
   it("defines practical playbooks for the first operator", () => {
