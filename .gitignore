@@ -1,0 +1,50 @@
+node_modules/
+.next/
+.next-dev/
+dist/
+build/
+out/
+output/
+.cache/
+.superpowers/
+
+# Logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Local data
+.webhook-connector/
+.agentcore-data/
+.agentcore-sidecar-data/
+.openclaw-data/
+.openclaw/
+.next-dev-baseline/
+.tmp/
+tmp/
+memory/
+
+# OS/editor
+.DS_Store
+.idea/
+.vscode/
+
+# Env
+.env
+.env.*
+!.env.example
+!deploy/desktop-runtime/.env.agentcore-runtime.example
+
+# Desktop runtime artifacts
+lobster-sidecar/.venv/
+lobster-sidecar/build/
+lobster-sidecar/dist/
+lobster-sidecar/__pycache__/
+*.pyc
+.tmp-runtime-check/
+lobster-src/
+tsconfig.tsbuildinfo
+src-tauri/target/
+src-tauri/binaries/*
+!src-tauri/binaries/.gitkeep
