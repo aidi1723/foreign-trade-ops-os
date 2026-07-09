@@ -19,6 +19,7 @@ import type { AppWindowProps } from "@/apps/types";
 import { AppToast } from "@/components/AppToast";
 import { AppWindowShell } from "@/components/windows/AppWindowShell";
 import { useTimedToast } from "@/hooks/useTimedToast";
+import type { ForeignTradeArtifactHealth } from "@/lib/server/foreign-trade-artifact-health";
 import type { ForeignTradeProjectHealth } from "@/lib/server/foreign-trade-project-health";
 import {
   approvalRules,
@@ -57,6 +58,7 @@ import {
 
 type TabId = "console" | "runs" | "overview" | "projects" | "playbooks" | "recipes" | "approvals" | "artifacts";
 type ProjectHealthById = Record<string, ForeignTradeProjectHealth>;
+type ArtifactHealthById = Record<string, ForeignTradeArtifactHealth>;
 
 const tabs: Array<{ id: TabId; label: string }> = [
   { id: "console", label: "总控台" },
@@ -136,6 +138,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   const [selectedPlaybookId, setSelectedPlaybookId] = useState(foreignTradePlaybooks[0]?.id ?? "");
   const [workflowRuns, setWorkflowRuns] = useState<WorkflowRunRecord[]>([]);
   const [projectHealthById, setProjectHealthById] = useState<ProjectHealthById>({});
+  const [artifactHealthById, setArtifactHealthById] = useState<ArtifactHealthById>({});
   const [tasks, setTasks] = useState<TaskRecord[]>(() => getTasks());
   const { toast, showToast } = useTimedToast(2000);
   const summary = useMemo(
@@ -197,6 +200,35 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     };
 
     void loadProjectHealth();
+    return () => {
+      cancelled = true;
+    };
+  }, [props.state]);
+
+  useEffect(() => {
+    if (props.state !== "open" && props.state !== "opening") return;
+    let cancelled = false;
+
+    const loadArtifactHealth = async () => {
+      try {
+        const res = await fetch("/api/runtime/foreign-trade/artifacts/health", {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const payload = (await res.json()) as {
+          ok?: boolean;
+          health?: ForeignTradeArtifactHealth[];
+        };
+        if (cancelled || !payload.ok || !Array.isArray(payload.health)) return;
+        setArtifactHealthById(
+          Object.fromEntries(payload.health.map((health) => [health.artifactId, health])),
+        );
+      } catch {
+        if (!cancelled) setArtifactHealthById({});
+      }
+    };
+
+    void loadArtifactHealth();
     return () => {
       cancelled = true;
     };
@@ -411,7 +443,11 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
           ) : null}
           {activeTab === "approvals" ? <Approvals onCreateApprovalTask={createApprovalTask} /> : null}
           {activeTab === "artifacts" ? (
-            <Artifacts onCopyText={copyText} onCreateArtifactTask={createArtifactTask} />
+            <Artifacts
+              artifactHealthById={artifactHealthById}
+              onCopyText={copyText}
+              onCreateArtifactTask={createArtifactTask}
+            />
           ) : null}
         </main>
       </div>
@@ -1075,48 +1111,82 @@ function Approvals({ onCreateApprovalTask }: { onCreateApprovalTask: (rule: Appr
   );
 }
 
+function artifactHealthClassName(status?: ForeignTradeArtifactHealth["status"]) {
+  if (status === "ready") return "border-emerald-400/40 bg-emerald-400/10 text-emerald-100";
+  if (status === "empty") return "border-sky-400/40 bg-sky-400/10 text-sky-100";
+  if (status === "missing-directory") return "border-amber-400/40 bg-amber-400/10 text-amber-100";
+  if (status === "missing-project") return "border-rose-400/40 bg-rose-400/10 text-rose-100";
+  return "border-white/10 bg-white/5 text-slate-300";
+}
+
+function ArtifactHealthBadge({ health }: { health?: ForeignTradeArtifactHealth }) {
+  return (
+    <span className={`inline-flex rounded-md border px-2 py-1 text-[11px] ${artifactHealthClassName(health?.status)}`}>
+      {health?.message ?? "未检查"}
+    </span>
+  );
+}
+
 function Artifacts({
+  artifactHealthById,
   onCopyText,
   onCreateArtifactTask,
 }: {
+  artifactHealthById: ArtifactHealthById;
   onCopyText: (text: string, successMessage?: string) => void;
   onCreateArtifactTask: (artifact: ArtifactType) => void;
 }) {
   return (
     <section className="grid gap-4 md:grid-cols-2">
-      {artifactTypes.map((artifact) => (
-        <article key={artifact.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="flex min-w-0 gap-3">
-              <Archive className="mt-1 h-5 w-5 shrink-0 text-cyan-200" />
-              <div className="min-w-0">
-                <h3 className="text-base font-semibold text-white">{artifact.label}</h3>
-                <p className="mt-1 text-sm text-slate-300">{artifact.ownerModule}</p>
+      {artifactTypes.map((artifact) => {
+        const health = artifactHealthById[artifact.id];
+        return (
+          <article key={artifact.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="flex min-w-0 gap-3">
+                <Archive className="mt-1 h-5 w-5 shrink-0 text-cyan-200" />
+                <div className="min-w-0">
+                  <h3 className="text-base font-semibold text-white">{artifact.label}</h3>
+                  <p className="mt-1 text-sm text-slate-300">{artifact.ownerModule}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <ArtifactHealthBadge health={health} />
+                <button
+                  type="button"
+                  onClick={() => onCopyText(artifact.expectedPathPattern, "已复制路径规则")}
+                  className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+                >
+                  <Clipboard className="h-4 w-4" />
+                  复制路径规则
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onCreateArtifactTask(artifact)}
+                  className="inline-flex h-9 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-sm text-cyan-100 transition hover:bg-cyan-300/15"
+                >
+                  <Archive className="h-4 w-4" />
+                  生成产物登记任务
+                </button>
               </div>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => onCopyText(artifact.expectedPathPattern, "已复制路径规则")}
-                className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
-              >
-                <Clipboard className="h-4 w-4" />
-                复制路径规则
-              </button>
-              <button
-                type="button"
-                onClick={() => onCreateArtifactTask(artifact)}
-                className="inline-flex h-9 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-sm text-cyan-100 transition hover:bg-cyan-300/15"
-              >
-                <Archive className="h-4 w-4" />
-                生成产物登记任务
-              </button>
-            </div>
-          </div>
-          <p className="mt-3 break-all font-mono text-xs text-slate-400">{artifact.expectedPathPattern}</p>
-          <p className="mt-3 text-sm leading-6 text-slate-300">{artifact.reuseAction}</p>
-        </article>
-      ))}
+            <p className="mt-3 break-all font-mono text-xs text-slate-400">{artifact.expectedPathPattern}</p>
+            <p className="mt-3 text-sm leading-6 text-slate-300">{artifact.reuseAction}</p>
+            {health?.recentFiles.length ? (
+              <div className="mt-3 rounded-md border border-white/10 bg-slate-950/50 p-3">
+                <div className="text-xs text-slate-400">最近产物</div>
+                <ul className="mt-2 space-y-1 font-mono text-xs text-slate-300">
+                  {health.recentFiles.map((file) => (
+                    <li key={file.relativePath} className="break-all">
+                      {file.relativePath}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+          </article>
+        );
+      })}
     </section>
   );
 }

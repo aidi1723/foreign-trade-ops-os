@@ -353,36 +353,45 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
   it("shows project health returned by the local inspection API", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => ({
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/artifacts/health")) {
+          return {
+            ok: true,
+            json: async () => ({ ok: true, health: [] }),
+          };
+        }
+        return {
           ok: true,
-          health: [
-            {
-              projectId: "lead-plugin",
-              projectName: "地图采集 / 智枢获客系统",
-              localPath: "/Volumes/MacSSD/项目开发/地图采集",
-              status: "ready",
-              pathExists: true,
-              checkedIndicators: [],
-              missingIndicators: [],
-              message: "项目可用",
-              checkedAt: 1,
-            },
-            {
-              projectId: "email-tool",
-              projectName: "群发工具",
-              localPath: "/Volumes/MacSSD/项目开发/群发工具",
-              status: "missing",
-              pathExists: false,
-              checkedIndicators: [],
-              missingIndicators: [],
-              message: "项目路径不可用，需要确认本机目录",
-              checkedAt: 1,
-            },
-          ],
-        }),
-      })),
+          json: async () => ({
+            ok: true,
+            health: [
+              {
+                projectId: "lead-plugin",
+                projectName: "地图采集 / 智枢获客系统",
+                localPath: "/Volumes/MacSSD/项目开发/地图采集",
+                status: "ready",
+                pathExists: true,
+                checkedIndicators: [],
+                missingIndicators: [],
+                message: "项目可用",
+                checkedAt: 1,
+              },
+              {
+                projectId: "email-tool",
+                projectName: "群发工具",
+                localPath: "/Volumes/MacSSD/项目开发/群发工具",
+                status: "missing",
+                pathExists: false,
+                checkedIndicators: [],
+                missingIndicators: [],
+                message: "项目路径不可用，需要确认本机目录",
+                checkedAt: 1,
+              },
+            ],
+          }),
+        };
+      }),
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
@@ -391,5 +400,56 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       expect(screen.getAllByText("项目可用").length).toBeGreaterThan(0);
     });
     expect(screen.getAllByText("项目路径不可用，需要确认本机目录").length).toBeGreaterThan(0);
+  });
+
+  it("shows artifact health and recent files returned by the local inspection API", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/artifacts/health")) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              health: [
+                {
+                  artifactId: "cleaned-lead-table",
+                  label: "清洗后客户表",
+                  ownerModule: "客户清洗",
+                  projectPath: "/Volumes/MacSSD/项目开发/外贸全流程",
+                  expectedPathPattern: "artifacts/leads/*.csv",
+                  expectedDirectory: "artifacts/leads",
+                  status: "ready",
+                  recentFiles: [
+                    {
+                      name: "sample.csv",
+                      relativePath: "artifacts/leads/sample.csv",
+                      modifiedAt: 1,
+                      size: 128,
+                    },
+                  ],
+                  message: "发现 1 个产物",
+                  checkedAt: 1,
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({ ok: true, health: [] }),
+        };
+      }),
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("发现 1 个产物")).toBeInTheDocument();
+    });
+    expect(screen.getByText("artifacts/leads/sample.csv")).toBeInTheDocument();
   });
 });
