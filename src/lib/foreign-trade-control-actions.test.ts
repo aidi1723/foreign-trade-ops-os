@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildAgentExecutionPrompt,
   buildNextStepPlanText,
+  buildPlaybookAgentPrompt,
   getStageControlAction,
   listStageControlActions,
 } from "@/lib/foreign-trade-control-actions";
@@ -63,9 +64,21 @@ describe("foreign trade control actions", () => {
     expect(prompt).toContain("输出要求：");
   });
 
+  it("renders a Codex-safe playbook prompt with all steps and human approval point", () => {
+    const prompt = buildPlaybookAgentPrompt("cold-email-campaign-pack");
+
+    expect(prompt).toContain("# 外贸 Playbook Agent 执行指令");
+    expect(prompt).toContain("Playbook：开发信活动包");
+    expect(prompt).toContain("执行角色：Codex / 本地 Agent");
+    expect(prompt).toContain("进入审批队列");
+    expect(prompt).toContain("人工审批点：发送前人工确认名单、主题、正文和账号。");
+    expect(prompt).toContain("禁止动作：不得真实发送邮件、不得批量群发");
+  });
+
   it("returns null for unknown stages instead of inventing actions", () => {
     expect(getStageControlAction("unknown")).toBeNull();
     expect(buildNextStepPlanText("unknown")).toBe("");
     expect(buildAgentExecutionPrompt("unknown")).toBe("");
+    expect(buildPlaybookAgentPrompt("unknown")).toBe("");
   });
 });

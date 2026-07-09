@@ -222,6 +222,44 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(screen.getByRole("status")).toHaveTextContent("已生成审批待办");
   });
 
+  it("copies playbook agent prompts and creates local playbook tasks", () => {
+    workflowRunMocks.createTask.mockClear();
+    const writeText = vi.fn();
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
+    const campaignPlaybook =
+      screen
+        .getByRole("heading", { name: "开发信活动包" })
+        .closest("article") ?? null;
+
+    expect(campaignPlaybook).not.toBeNull();
+    const playbookActions = within(campaignPlaybook as HTMLElement);
+    fireEvent.click(playbookActions.getByRole("button", { name: "复制 Playbook 指令" }));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("# 外贸 Playbook Agent 执行指令"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("Playbook：开发信活动包"));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("禁止动作：不得真实发送邮件、不得批量群发"));
+
+    fireEvent.click(playbookActions.getByRole("button", { name: "生成 Playbook 任务" }));
+    expect(workflowRunMocks.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "外贸 Playbook：开发信活动包",
+        status: "queued",
+        workflowSource: "foreign-trade-ops",
+        workflowScenarioId: "foreign-trade:cold-email-campaign-pack",
+        workflowStageId: "playbook:cold-email-campaign-pack",
+        workflowNextStep: "执行 Playbook：开发信活动包",
+        workflowTriggerType: "manual",
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("已生成 Playbook 任务");
+  });
+
   it("shows an error toast when clipboard permissions block copy actions", () => {
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText: vi.fn(() => Promise.reject(new Error("blocked"))) },

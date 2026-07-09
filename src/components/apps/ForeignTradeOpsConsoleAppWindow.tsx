@@ -31,9 +31,10 @@ import {
   type ApprovalRule,
   type ArtifactType,
   type ExecutionMode,
+  type ForeignTradePlaybook,
   type Recipe,
 } from "@/lib/foreign-trade-workflows";
-import { listStageControlActions } from "@/lib/foreign-trade-control-actions";
+import { buildPlaybookAgentPrompt, listStageControlActions } from "@/lib/foreign-trade-control-actions";
 import {
   createTask,
   getTasks,
@@ -268,6 +269,20 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     showToast("已生成执行预演任务", "ok");
   };
 
+  const createPlaybookTask = (playbook: ForeignTradePlaybook) => {
+    createTask({
+      name: `外贸 Playbook：${playbook.title}`,
+      status: "queued",
+      detail: buildPlaybookAgentPrompt(playbook.id),
+      workflowScenarioId: `foreign-trade:${playbook.id}`,
+      workflowStageId: `playbook:${playbook.id}`,
+      workflowSource: "foreign-trade-ops",
+      workflowNextStep: `执行 Playbook：${playbook.title}`,
+      workflowTriggerType: "manual",
+    });
+    showToast("已生成 Playbook 任务", "ok");
+  };
+
   const createArtifactTask = (artifact: ArtifactType) => {
     createTask({
       name: `外贸产物登记：${artifact.label}`,
@@ -388,7 +403,9 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
           ) : null}
           {activeTab === "overview" ? <WorkflowOverview /> : null}
           {activeTab === "projects" ? <ProjectMap projectHealthById={projectHealthById} /> : null}
-          {activeTab === "playbooks" ? <Playbooks /> : null}
+          {activeTab === "playbooks" ? (
+            <Playbooks onCopyText={copyText} onCreatePlaybookTask={createPlaybookTask} />
+          ) : null}
           {activeTab === "recipes" ? (
             <Recipes onCopyText={copyText} onCreateRecipeTask={createRecipeTask} />
           ) : null}
@@ -917,7 +934,13 @@ function ProjectMap({ projectHealthById }: { projectHealthById: ProjectHealthByI
   );
 }
 
-function Playbooks() {
+function Playbooks({
+  onCopyText,
+  onCreatePlaybookTask,
+}: {
+  onCopyText: (text: string, successMessage?: string) => void;
+  onCreatePlaybookTask: (playbook: ForeignTradePlaybook) => void;
+}) {
   return (
     <section className="grid gap-4">
       {foreignTradePlaybooks.map((playbook) => (
@@ -927,9 +950,27 @@ function Playbooks() {
               <h3 className="text-base font-semibold text-white">{playbook.title}</h3>
               <p className="mt-1 text-sm text-slate-300">{playbook.trigger}</p>
             </div>
-            <span className="rounded-md border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 text-xs text-amber-100">
-              {playbook.humanApprovalPoint}
-            </span>
+            <div className="flex flex-wrap justify-end gap-2">
+              <span className="rounded-md border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 text-xs text-amber-100">
+                {playbook.humanApprovalPoint}
+              </span>
+              <button
+                type="button"
+                onClick={() => onCopyText(buildPlaybookAgentPrompt(playbook.id), "已复制 Playbook 指令")}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-white/10 bg-white/5 px-3 text-sm text-slate-100 transition hover:bg-white/10"
+              >
+                <Clipboard className="h-4 w-4" />
+                复制 Playbook 指令
+              </button>
+              <button
+                type="button"
+                onClick={() => onCreatePlaybookTask(playbook)}
+                className="inline-flex h-9 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-3 text-sm text-cyan-100 transition hover:bg-cyan-300/15"
+              >
+                <PlaySquare className="h-4 w-4" />
+                生成 Playbook 任务
+              </button>
+            </div>
           </div>
           <div className="mt-4 grid gap-3">
             {playbook.steps.map((step) => (

@@ -88,6 +88,19 @@ function commandFor(recipe: Recipe) {
   return `cd "${recipe.cwd}" && ${recipe.command}`;
 }
 
+function playbookApprovalPoint(playbook: ForeignTradePlaybook) {
+  if (playbook.id === "cold-email-campaign-pack" || playbook.humanApprovalPoint.includes("发送")) {
+    return "发送前人工确认名单、主题、正文和账号。";
+  }
+  if (playbook.humanApprovalPoint.includes("发布")) {
+    return "发布前人工确认平台、标题、正文、关键词和发布时间。";
+  }
+  if (playbook.humanApprovalPoint.includes("上传")) {
+    return "上传前人工确认类目、标题、关键词、图片、价格和批量表。";
+  }
+  return `${playbook.humanApprovalPoint}。`;
+}
+
 export function buildNextStepPlanText(stageId: string) {
   const parts = resolveStageParts(stageId);
   if (!parts) return "";
@@ -163,6 +176,47 @@ export function buildAgentExecutionPrompt(stageId: string) {
     "- 执行摘要：说明做了什么、没有做什么、还需要谁确认。",
     "- 下一步建议：给出可复制的下一步命令或人工审批项。",
   ].join("\n");
+}
+
+export function buildPlaybookAgentPrompt(playbookId: string) {
+  const playbook = byId(foreignTradePlaybooks, playbookId);
+  if (!playbook) return "";
+
+  return [
+    "# 外贸 Playbook Agent 执行指令",
+    "",
+    "执行角色：Codex / 本地 Agent",
+    `Playbook：${playbook.title}`,
+    `触发条件：${playbook.trigger}`,
+    `必需文件：${playbook.requiredFiles.join(", ")}`,
+    `输出产物：${playbook.outputArtifact}`,
+    `人工审批点：${playbookApprovalPoint(playbook)}`,
+    "",
+    "允许动作：",
+    "- 读取本地项目文件、配置、文档和已有导出。",
+    "- 生成客户分析、清洗建议、背调摘要、邮件草稿、内容计划、审批待办和产物登记任务。",
+    "- 复制命令或整理给人工执行的步骤。",
+    "",
+    "禁止动作：不得真实发送邮件、不得批量群发、不得发布网站/GEO/阿里/社媒内容、不得删除或覆盖客户数据、不得变更授权或客户权益。",
+    "",
+    "执行步骤：",
+    ...playbook.steps.map((step, index) =>
+      `${index + 1}. ${step.label}｜负责模块：${step.ownerModule}｜执行方式：${modeLabelForPrompt(step.executionMode)}｜输出：${step.output}`,
+    ),
+    "",
+    "执行要求：",
+    "1. 先确认必需文件是否存在，并说明缺口。",
+    "2. 对 AI assisted 步骤只生成分析、草稿或计划，不直接写入外部系统。",
+    "3. 遇到 approval-required 步骤时停止执行真实动作，生成审批待办。",
+    "4. 输出执行摘要、证据、风险、下一步建议和待人工确认项。",
+  ].join("\n");
+}
+
+function modeLabelForPrompt(mode: WorkflowStage["executionMode"]) {
+  if (mode === "manual") return "人工处理";
+  if (mode === "ai-assisted") return "AI 辅助";
+  if (mode === "approval-required") return "必须审批";
+  return "未来自动化";
 }
 
 export function getStageControlAction(stageId: string): StageControlAction | null {
