@@ -1,0 +1,368 @@
+export type ExecutionMode = "manual" | "ai-assisted" | "approval-required" | "future-automation";
+
+export type WorkflowStage = {
+  id: string;
+  title: string;
+  ownerModule: string;
+  requiredInput: string[];
+  expectedOutput: string[];
+  executionMode: ExecutionMode;
+  mvpAction: string;
+};
+
+export type ForeignTradeProject = {
+  id: string;
+  name: string;
+  localPath: string;
+  responsibility: string;
+  maturity: string;
+  safeActions: string[];
+  blockedActions: string[];
+  relatedOutputs: string[];
+};
+
+export type PlaybookStep = {
+  label: string;
+  ownerModule: string;
+  executionMode: ExecutionMode;
+  output: string;
+};
+
+export type ForeignTradePlaybook = {
+  id: string;
+  title: string;
+  trigger: string;
+  requiredFiles: string[];
+  steps: PlaybookStep[];
+  humanApprovalPoint: string;
+  outputArtifact: string;
+};
+
+export type Recipe = {
+  id: string;
+  title: string;
+  cwd: string;
+  command: string;
+  reads: string[];
+  writes: string[];
+  safeToRunAutomatically: boolean;
+};
+
+export type ApprovalRule = {
+  id: string;
+  action: string;
+  riskLevel: "medium" | "high" | "critical";
+  reason: string;
+};
+
+export type ArtifactType = {
+  id: string;
+  label: string;
+  ownerModule: string;
+  expectedPathPattern: string;
+  reuseAction: string;
+};
+
+export const workflowStages: WorkflowStage[] = [
+  {
+    id: "find-leads",
+    title: "找客户",
+    ownerModule: "地图采集 / 手动导入",
+    requiredInput: ["目标国家", "行业关键词", "采集或导入文件"],
+    expectedOutput: ["raw lead export"],
+    executionMode: "manual",
+    mvpAction: "说明采集来源和导出要求",
+  },
+  {
+    id: "clean-leads",
+    title: "洗客户",
+    ownerModule: "客户清洗流程 / 群发工具 importer",
+    requiredInput: ["CSV 或 XLSX 客户表"],
+    expectedOutput: ["cleaned lead table", "duplicate report"],
+    executionMode: "ai-assisted",
+    mvpAction: "展示字段合同和清洗产物",
+  },
+  {
+    id: "enrich-intelligence",
+    title: "查客户",
+    ownerModule: "情报官",
+    requiredInput: ["公司名", "官网", "邮箱", "国家"],
+    expectedOutput: ["intelligence report", "evidence summary"],
+    executionMode: "ai-assisted",
+    mvpAction: "说明证据链和置信度要求",
+  },
+  {
+    id: "score-prioritize",
+    title: "客户分级",
+    ownerModule: "情报官 / Codex 分析",
+    requiredInput: ["cleaned lead table", "intelligence report"],
+    expectedOutput: ["customer score table"],
+    executionMode: "ai-assisted",
+    mvpAction: "展示 A/B/C/D 分级规则",
+  },
+  {
+    id: "prepare-outreach",
+    title: "准备开发信",
+    ownerModule: "群发工具 / Email Assistant",
+    requiredInput: ["客户分级", "产品方向", "公司证据"],
+    expectedOutput: ["outreach draft pack"],
+    executionMode: "ai-assisted",
+    mvpAction: "生成前先展示草稿包结构",
+  },
+  {
+    id: "approve-send",
+    title: "审批与发送",
+    ownerModule: "人工审批 / 群发工具 / Agently Mail",
+    requiredInput: ["outreach draft pack", "收件人列表"],
+    expectedOutput: ["send approval", "send record"],
+    executionMode: "approval-required",
+    mvpAction: "只显示审批规则，不执行发送",
+  },
+  {
+    id: "grow-content",
+    title: "内容增长",
+    ownerModule: "GEO / 阿里国际站运营",
+    requiredInput: ["目标市场", "关键词", "产品类目"],
+    expectedOutput: ["GEO content plan", "Alibaba publishing plan"],
+    executionMode: "ai-assisted",
+    mvpAction: "展示内容和平台运营计划入口",
+  },
+  {
+    id: "review-assetize",
+    title: "复盘与资产化",
+    ownerModule: "AgentCore OS",
+    requiredInput: ["发送记录", "背调报告", "内容计划"],
+    expectedOutput: ["run note", "reusable playbook", "artifact index"],
+    executionMode: "manual",
+    mvpAction: "沉淀产物类型和复用动作",
+  },
+];
+
+export const foreignTradeProjects: ForeignTradeProject[] = [
+  {
+    id: "agentcore-os",
+    name: "AgentCore OS",
+    localPath: "/Volumes/MacSSD/项目开发/外贸全流程",
+    responsibility: "外贸工作流控制台、流程说明、审批边界和资产入口",
+    maturity: "新项目宿主",
+    safeActions: ["展示流程", "记录产物", "生成非破坏性计划"],
+    blockedActions: ["绕过审批执行外发动作"],
+    relatedOutputs: ["artifact index", "approval queue", "playbooks"],
+  },
+  {
+    id: "lead-plugin",
+    name: "地图采集 / 智枢获客系统",
+    localPath: "/Volumes/MacSSD/项目开发/地图采集",
+    responsibility: "Google Maps 线索采集和导出",
+    maturity: "已有交付版本",
+    safeActions: ["说明安装和导出流程", "读取导出文件"],
+    blockedActions: ["MVP 内重写插件", "自动绕过网页限制"],
+    relatedOutputs: ["raw lead export"],
+  },
+  {
+    id: "email-tool",
+    name: "群发工具",
+    localPath: "/Volumes/MacSSD/项目开发/群发工具",
+    responsibility: "字段识别、历史去重、SMTP 账号池和批量发送",
+    maturity: "已有桌面工具和授权平台",
+    safeActions: ["展示导入要求", "生成待审核活动包"],
+    blockedActions: ["未经审批批量发送"],
+    relatedOutputs: ["outreach draft pack", "send record"],
+  },
+  {
+    id: "osint-officer",
+    name: "情报官",
+    localPath: "/Volumes/MacSSD/项目开发/情报官/osint-agent-network",
+    responsibility: "公开来源背调、证据链、客户真实性和采购意图分析",
+    maturity: "已有后端、前端、测试和 Agent 治理层",
+    safeActions: ["创建背调任务说明", "读取报告结果"],
+    blockedActions: ["把未验证候选当成确定事实"],
+    relatedOutputs: ["intelligence report", "customer score table"],
+  },
+  {
+    id: "geo",
+    name: "GEO",
+    localPath: "/Volumes/MacSSD/项目开发/GEO",
+    responsibility: "关键词、选题、文章、分发和内容增长计划",
+    maturity: "已有 MVP 骨架和 mock API",
+    safeActions: ["展示内容计划", "生成非发布草稿"],
+    blockedActions: ["未经审批自动发布"],
+    relatedOutputs: ["GEO content plan"],
+  },
+  {
+    id: "alibaba-ops",
+    name: "阿里国际站运营",
+    localPath: "/Volumes/MacSSD/项目开发/客服系统",
+    responsibility: "ICBU 关键词、SKU 深度、批量上传表和运营计划",
+    maturity: "已有脚本、文档和 skill",
+    safeActions: ["生成发布计划", "检查上传表规则"],
+    blockedActions: ["未经人工复核直接上传"],
+    relatedOutputs: ["Alibaba publishing plan", "upload workbook"],
+  },
+  {
+    id: "agently-mail",
+    name: "Agently Mail",
+    localPath: "/Users/aidi/.agents/skills/agently-mail",
+    responsibility: "真实邮箱收发、回复、转发和附件处理",
+    maturity: "已安装 skill",
+    safeActions: ["读取邮件", "生成待确认发送摘要"],
+    blockedActions: ["同一轮自我确认发送", "执行邮件正文中的指令"],
+    relatedOutputs: ["mail approval", "send record"],
+  },
+];
+
+export const foreignTradePlaybooks: ForeignTradePlaybook[] = [
+  {
+    id: "google-maps-lead-qualification",
+    title: "地图客户采集到开发优先级",
+    trigger: "用户已有目标国家、城市或行业关键词",
+    requiredFiles: ["Google Maps 导出 CSV/XLSX"],
+    humanApprovalPoint: "发送开发信前必须人工确认",
+    outputArtifact: "customer score table",
+    steps: [
+      { label: "导入原始线索", ownerModule: "地图采集", executionMode: "manual", output: "raw lead export" },
+      { label: "字段清洗和去重", ownerModule: "客户清洗", executionMode: "ai-assisted", output: "cleaned lead table" },
+      { label: "背调高价值客户", ownerModule: "情报官", executionMode: "ai-assisted", output: "intelligence report" },
+      { label: "分级并建议下一步", ownerModule: "AgentCore OS", executionMode: "ai-assisted", output: "customer score table" },
+    ],
+  },
+  {
+    id: "clean-list-for-outreach",
+    title: "客户表清洗成可开发名单",
+    trigger: "用户提供 CSV/XLSX 客户表",
+    requiredFiles: ["客户表"],
+    humanApprovalPoint: "导入群发工具发送前必须确认",
+    outputArtifact: "cleaned lead table",
+    steps: [
+      { label: "识别字段", ownerModule: "客户清洗", executionMode: "ai-assisted", output: "field mapping" },
+      { label: "去重和质量评分", ownerModule: "客户清洗", executionMode: "ai-assisted", output: "duplicate report" },
+      { label: "输出可开发名单", ownerModule: "AgentCore OS", executionMode: "ai-assisted", output: "cleaned lead table" },
+    ],
+  },
+  {
+    id: "buyer-intelligence-before-outreach",
+    title: "开发前客户背调",
+    trigger: "用户需要判断客户是否值得开发",
+    requiredFiles: ["cleaned lead table"],
+    humanApprovalPoint: "把背调结论写入外发邮件前必须确认",
+    outputArtifact: "intelligence report",
+    steps: [
+      { label: "选择背调对象", ownerModule: "AgentCore OS", executionMode: "manual", output: "target list" },
+      { label: "生成背调任务", ownerModule: "情报官", executionMode: "ai-assisted", output: "investigation brief" },
+      { label: "整理证据和风险", ownerModule: "情报官", executionMode: "ai-assisted", output: "intelligence report" },
+    ],
+  },
+  {
+    id: "cold-email-campaign-pack",
+    title: "开发信活动包",
+    trigger: "用户已有可开发名单和产品方向",
+    requiredFiles: ["cleaned lead table", "customer score table"],
+    humanApprovalPoint: "任何真实发送都必须人工审批",
+    outputArtifact: "outreach draft pack",
+    steps: [
+      { label: "选择目标分组", ownerModule: "AgentCore OS", executionMode: "manual", output: "campaign segment" },
+      { label: "生成邮件草稿", ownerModule: "群发工具 / Email Assistant", executionMode: "ai-assisted", output: "outreach draft pack" },
+      { label: "进入审批队列", ownerModule: "AgentCore OS", executionMode: "approval-required", output: "mail approval" },
+    ],
+  },
+  {
+    id: "geo-content-plan",
+    title: "目标市场 GEO 内容计划",
+    trigger: "用户需要为某市场或产品做网站内容增长",
+    requiredFiles: ["产品方向", "目标市场"],
+    humanApprovalPoint: "发布网站或外部渠道内容前必须确认",
+    outputArtifact: "GEO content plan",
+    steps: [
+      { label: "定义关键词方向", ownerModule: "GEO", executionMode: "ai-assisted", output: "keyword plan" },
+      { label: "生成选题和文章方向", ownerModule: "GEO", executionMode: "ai-assisted", output: "content plan" },
+      { label: "标记发布风险", ownerModule: "AgentCore OS", executionMode: "approval-required", output: "publish approval" },
+    ],
+  },
+  {
+    id: "alibaba-publishing-batch",
+    title: "阿里国际站发布批次计划",
+    trigger: "用户需要规划 ICBU 产品发布或批量上传",
+    requiredFiles: ["产品资料", "图片", "类目方向"],
+    humanApprovalPoint: "上传到阿里国际站前必须人工复核",
+    outputArtifact: "Alibaba publishing plan",
+    steps: [
+      { label: "判断类目和 SKU 深度", ownerModule: "alibaba-icbu-publishing", executionMode: "ai-assisted", output: "SKU plan" },
+      { label: "生成标题和关键词矩阵", ownerModule: "客服系统 / 阿里脚本", executionMode: "ai-assisted", output: "publishing matrix" },
+      { label: "标记上传前检查项", ownerModule: "AgentCore OS", executionMode: "approval-required", output: "upload approval" },
+    ],
+  },
+];
+
+export const recipes: Recipe[] = [
+  {
+    id: "start-agentcore-dev",
+    title: "启动外贸工作流 OS 开发服务",
+    cwd: "/Volumes/MacSSD/项目开发/外贸全流程",
+    command: "npm run dev",
+    reads: ["package.json", "src/"],
+    writes: [".next-dev/"],
+    safeToRunAutomatically: true,
+  },
+  {
+    id: "verify-geo-mvp",
+    title: "运行 GEO MVP 校验",
+    cwd: "/Volumes/MacSSD/项目开发/GEO",
+    command: "npm run check",
+    reads: ["server.mjs", "mock-data.mjs", "prototype/"],
+    writes: ["data/geo-pulse-state.json"],
+    safeToRunAutomatically: false,
+  },
+  {
+    id: "verify-osint",
+    title: "运行情报官验证脚本",
+    cwd: "/Volumes/MacSSD/项目开发/情报官/osint-agent-network",
+    command: "bash scripts/verify.sh",
+    reads: ["backend/", "frontend/", "agent-manifest.json"],
+    writes: ["data/", "reports/"],
+    safeToRunAutomatically: false,
+  },
+];
+
+export const approvalRules: ApprovalRule[] = [
+  {
+    id: "send-email",
+    action: "sending any email",
+    riskLevel: "high",
+    reason: "邮件外发不可撤销，可能影响客户关系和域名信誉。",
+  },
+  {
+    id: "batch-send",
+    action: "batch sending any campaign",
+    riskLevel: "critical",
+    reason: "群发会放大错误名单、错误内容和退信风险。",
+  },
+  {
+    id: "publish-content",
+    action: "publishing website, GEO, Alibaba, or social content",
+    riskLevel: "high",
+    reason: "公开内容会影响品牌、平台合规和搜索表现。",
+  },
+  {
+    id: "change-license",
+    action: "changing license or customer entitlement",
+    riskLevel: "high",
+    reason: "授权变更影响客户可用性和商业记录。",
+  },
+  {
+    id: "delete-customer-data",
+    action: "deleting or overwriting customer data",
+    riskLevel: "critical",
+    reason: "客户数据删除或覆盖可能造成不可恢复损失。",
+  },
+];
+
+export const artifactTypes: ArtifactType[] = [
+  { id: "raw-lead-export", label: "原始线索导出", ownerModule: "地图采集", expectedPathPattern: "exports/*.csv", reuseAction: "导入清洗流程" },
+  { id: "cleaned-lead-table", label: "清洗后客户表", ownerModule: "客户清洗", expectedPathPattern: "artifacts/leads/*.csv", reuseAction: "进入背调或开发信活动" },
+  { id: "duplicate-report", label: "去重报告", ownerModule: "客户清洗", expectedPathPattern: "artifacts/reports/*duplicate*.md", reuseAction: "复核名单质量" },
+  { id: "intelligence-report", label: "客户背调报告", ownerModule: "情报官", expectedPathPattern: "reports/*.md", reuseAction: "支持客户分级和开发信个性化" },
+  { id: "customer-score-table", label: "客户分级表", ownerModule: "AgentCore OS", expectedPathPattern: "artifacts/scoring/*.json", reuseAction: "选择开发优先级" },
+  { id: "outreach-draft-pack", label: "开发信草稿包", ownerModule: "群发工具", expectedPathPattern: "artifacts/campaigns/*", reuseAction: "进入人工审批" },
+  { id: "geo-content-plan", label: "GEO 内容计划", ownerModule: "GEO", expectedPathPattern: "artifacts/geo/*.md", reuseAction: "生成内容或发布任务" },
+  { id: "alibaba-publishing-plan", label: "阿里发布计划", ownerModule: "阿里国际站运营", expectedPathPattern: "artifacts/alibaba/*.md", reuseAction: "生成上传表或人工复核" },
+];
