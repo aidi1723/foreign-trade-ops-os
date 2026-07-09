@@ -5,6 +5,7 @@ import { ForeignTradeOpsConsoleAppWindow } from "@/components/apps/ForeignTradeO
 
 const workflowRunMocks = vi.hoisted(() => ({
   startWorkflowRun: vi.fn(),
+  createTask: vi.fn(),
 }));
 
 vi.mock("@/components/windows/AppWindowShell", () => ({
@@ -20,6 +21,10 @@ vi.mock("@/lib/workflow-runs", () => ({
   hydrateWorkflowRunsFromServer: vi.fn(() => new Promise<void>(() => undefined)),
   startWorkflowRun: workflowRunMocks.startWorkflowRun,
   subscribeWorkflowRuns: () => () => undefined,
+}));
+
+vi.mock("@/lib/tasks", () => ({
+  createTask: workflowRunMocks.createTask,
 }));
 
 describe("ForeignTradeOpsConsoleAppWindow", () => {
@@ -82,6 +87,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
   });
 
   it("copies structured commands and next-step plans from task entry actions", () => {
+    workflowRunMocks.createTask.mockClear();
     const writeText = vi.fn();
     Object.defineProperty(navigator, "clipboard", {
       value: { writeText },
@@ -108,6 +114,16 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     fireEvent.click(sendActions.getByRole("button", { name: "生成下一步计划" }));
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("# 外贸工作流下一步计划"));
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("阶段：审批与发送"));
+    expect(workflowRunMocks.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "外贸下一步：审批与发送",
+        status: "queued",
+        workflowSource: "foreign-trade-ops",
+        workflowScenarioId: "foreign-trade:cold-email-campaign-pack",
+        workflowStageId: "approve-send",
+        workflowTriggerType: "manual",
+      }),
+    );
     expect(screen.getByRole("heading", { name: "启动一次外贸工作流" })).toBeInTheDocument();
   });
 

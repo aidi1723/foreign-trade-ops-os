@@ -29,6 +29,7 @@ import {
   type ExecutionMode,
 } from "@/lib/foreign-trade-workflows";
 import { listStageControlActions } from "@/lib/foreign-trade-control-actions";
+import { createTask } from "@/lib/tasks";
 import {
   advanceWorkflowRun,
   completeWorkflowRun,
@@ -240,8 +241,18 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
               onShowWorkflow={() => setActiveTab("overview")}
               onShowApprovals={() => setActiveTab("approvals")}
               onCopyText={copyText}
-              onGeneratePlan={(playbookId) => {
-                setSelectedPlaybookId(playbookId);
+              onGeneratePlan={(plan) => {
+                createTask({
+                  name: `外贸下一步：${plan.stageTitle}`,
+                  status: "queued",
+                  detail: plan.planText,
+                  workflowScenarioId: `foreign-trade:${plan.playbookId}`,
+                  workflowStageId: plan.stageId,
+                  workflowSource: "foreign-trade-ops",
+                  workflowNextStep: plan.stageTitle,
+                  workflowTriggerType: "manual",
+                });
+                setSelectedPlaybookId(plan.playbookId);
                 setActiveTab("runs");
               }}
             />
@@ -314,7 +325,12 @@ function ConsoleHome({
   onShowWorkflow: () => void;
   onShowApprovals: () => void;
   onCopyText: (text: string) => void;
-  onGeneratePlan: (playbookId: string) => void;
+  onGeneratePlan: (plan: {
+    playbookId: string;
+    stageId: string;
+    stageTitle: string;
+    planText: string;
+  }) => void;
 }) {
   return (
     <section className="grid gap-4">
@@ -444,7 +460,12 @@ function ConsoleHome({
                     type="button"
                     onClick={() => {
                       onCopyText(action.nextStepPlan);
-                      onGeneratePlan(action.playbook.id);
+                      onGeneratePlan({
+                        playbookId: action.playbook.id,
+                        stageId: stage.id,
+                        stageTitle: stage.title,
+                        planText: action.nextStepPlan,
+                      });
                     }}
                     className="inline-flex h-8 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-2.5 text-xs text-cyan-100 transition hover:bg-cyan-300/15"
                   >
