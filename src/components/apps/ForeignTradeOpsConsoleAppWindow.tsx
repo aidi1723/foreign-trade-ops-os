@@ -1196,6 +1196,46 @@ function artifactFilePath(projectPath: string, relativePath: string) {
   return `${projectPath.replace(/\/+$/, "")}/${relativePath.replace(/^\/+/, "")}`;
 }
 
+const dataContractValidationStatuses = new Set<DataContractValidationResult["status"]>([
+  "valid",
+  "warning",
+  "invalid",
+  "missing-file",
+  "blocked-path",
+  "unsupported-file-type",
+  "unknown-contract",
+]);
+
+function isDataContractValidationResult(value: unknown): value is DataContractValidationResult {
+  if (!value || typeof value !== "object") return false;
+  const result = value as Record<string, unknown>;
+  const stringFields = ["contractId", "contractTitle", "filePath", "message"];
+  const arrayFields = [
+    "headers",
+    "expectedFields",
+    "requiredFields",
+    "missingFields",
+    "missingRequiredFields",
+    "extraHeaders",
+  ];
+  return (
+    typeof result.ok === "boolean" &&
+    typeof result.status === "string" &&
+    dataContractValidationStatuses.has(
+      result.status as DataContractValidationResult["status"],
+    ) &&
+    stringFields.every((field) => typeof result[field] === "string") &&
+    arrayFields.every(
+      (field) =>
+        Array.isArray(result[field]) &&
+        (result[field] as unknown[]).every((item) => typeof item === "string"),
+    ) &&
+    result.rowContentInspected === false &&
+    typeof result.checkedAt === "number" &&
+    Number.isFinite(result.checkedAt)
+  );
+}
+
 function Artifacts({
   artifactHealthById,
   onCopyText,
@@ -1234,9 +1274,11 @@ function Artifacts({
       if (!res.ok) throw new Error("validation request failed");
       const payload = (await res.json()) as {
         ok?: boolean;
-        result?: DataContractValidationResult;
+        result?: unknown;
       };
-      if (!payload.ok || !payload.result) throw new Error("invalid validation response");
+      if (!payload.ok || !isDataContractValidationResult(payload.result)) {
+        throw new Error("invalid validation response");
+      }
       const result = payload.result;
       if (isLatestRequest()) {
         setValidationByFilePath((current) => ({
@@ -1413,9 +1455,11 @@ function DataContracts({
       if (!res.ok) throw new Error("validation request failed");
       const payload = (await res.json()) as {
         ok?: boolean;
-        result?: DataContractValidationResult;
+        result?: unknown;
       };
-      if (!payload.ok || !payload.result) throw new Error("invalid validation response");
+      if (!payload.ok || !isDataContractValidationResult(payload.result)) {
+        throw new Error("invalid validation response");
+      }
       const result = payload.result;
       if (isLatestRequest()) {
         setValidationByContractId((current) => ({
