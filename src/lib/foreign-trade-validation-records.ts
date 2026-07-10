@@ -1,4 +1,7 @@
-import type { DataContractValidationResult } from "@/lib/foreign-trade-data-contract-validation";
+import {
+  isDataContractValidationResult,
+  type DataContractValidationResult,
+} from "@/lib/foreign-trade-data-contract-validation";
 import {
   createServerBackedListState,
   type SyncTombstoneRecord,
@@ -14,6 +17,22 @@ export type ForeignTradeValidationRecord = DataContractValidationResult & {
   updatedAt: number;
 };
 
+export function isForeignTradeValidationRecord(
+  input: unknown,
+): input is ForeignTradeValidationRecord {
+  if (!isDataContractValidationResult(input)) return false;
+  const item = input as unknown as Record<string, unknown>;
+  return (
+    typeof item.id === "string" &&
+    (item.source === "artifact" || item.source === "data-contract") &&
+    (item.artifactId === undefined || typeof item.artifactId === "string") &&
+    typeof item.createdAt === "number" &&
+    Number.isFinite(item.createdAt) &&
+    typeof item.updatedAt === "number" &&
+    Number.isFinite(item.updatedAt)
+  );
+}
+
 type ValidationRecordTombstone = SyncTombstoneRecord;
 type ValidationRecordDeletionBarrier = Pick<SyncTombstoneRecord, "id" | "updatedAt"> & {
   confirmedDeletedAt?: number;
@@ -28,6 +47,40 @@ const MAX_CONFIRMED_DELETION_BARRIERS = 400;
 let recordIdSequence = 0;
 const deletionRetryById = new Map<string, Promise<boolean>>();
 
+function isValidationRecordTombstone(input: unknown): input is ValidationRecordTombstone {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const item = input as Record<string, unknown>;
+  return (
+    typeof item.id === "string" &&
+    typeof item.updatedAt === "number" &&
+    Number.isFinite(item.updatedAt) &&
+    typeof item.deletedAt === "number" &&
+    Number.isFinite(item.deletedAt)
+  );
+}
+
+function normalizeDeletionBarrier(input: unknown): ValidationRecordDeletionBarrier | null {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const item = input as Record<string, unknown>;
+  if (
+    typeof item.id !== "string" ||
+    typeof item.updatedAt !== "number" ||
+    !Number.isFinite(item.updatedAt) ||
+    (item.confirmedDeletedAt !== undefined &&
+      (typeof item.confirmedDeletedAt !== "number" ||
+        !Number.isFinite(item.confirmedDeletedAt)))
+  ) {
+    return null;
+  }
+  return {
+    id: item.id,
+    updatedAt: item.updatedAt,
+    ...(item.confirmedDeletedAt === undefined
+      ? {}
+      : { confirmedDeletedAt: item.confirmedDeletedAt }),
+  };
+}
+
 function loadDeletionBarriers() {
   if (typeof window === "undefined") return [] as ValidationRecordDeletionBarrier[];
   try {
@@ -35,17 +88,9 @@ function loadDeletionBarriers() {
       window.localStorage.getItem(PENDING_DELETIONS_KEY) ?? "[]",
     ) as unknown;
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is ValidationRecordDeletionBarrier =>
-        Boolean(item) &&
-        typeof item === "object" &&
-        typeof (item as ValidationRecordDeletionBarrier).id === "string" &&
-        Number.isFinite((item as ValidationRecordDeletionBarrier).updatedAt) &&
-        ((item as ValidationRecordDeletionBarrier).confirmedDeletedAt === undefined ||
-          Number.isFinite(
-            (item as ValidationRecordDeletionBarrier).confirmedDeletedAt,
-          )),
-    );
+    return parsed
+      .map(normalizeDeletionBarrier)
+      .filter((item): item is ValidationRecordDeletionBarrier => item !== null);
   } catch {
     return [];
   }
@@ -58,10 +103,16 @@ function isConfirmedDeletionBarrier(item: ValidationRecordDeletionBarrier) {
   );
 }
 
+function deletionBarrierVersion(item: ValidationRecordDeletionBarrier) {
+  return Math.max(item.updatedAt, item.confirmedDeletedAt ?? -Infinity);
+}
+
 function saveDeletionBarriers(items: ValidationRecordDeletionBarrier[]) {
   if (typeof window === "undefined") return;
   const byId = new Map<string, ValidationRecordDeletionBarrier>();
-  for (const item of items) {
+  for (const candidate of items) {
+    const item = normalizeDeletionBarrier(candidate);
+    if (!item) continue;
     const existing = byId.get(item.id);
     if (!existing || existing.updatedAt < item.updatedAt) {
       byId.set(item.id, item);
@@ -99,7 +150,24 @@ function saveDeletionBarriers(items: ValidationRecordDeletionBarrier[]) {
 }
 
 function addDeletionBarriers(items: ValidationRecordDeletionBarrier[]) {
-  saveDeletionBarriers([...loadDeletionBarriers(), ...items]);
+  saveDeletionBarriers([
+    ...loadDeletionBarriers(),
+    ...items.flatMap((item) => {
+      const normalized = normalizeDeletionBarrier(item);
+      return normalized ? [normalized] : [];
+    }),
+  ]);
+}
+
+function clearDeletionBarriersForNewerRecords(items: ForeignTradeValidationRecord[]) {
+  if (items.length === 0) return;
+  const itemById = new Map(items.map((item) => [item.id, item]));
+  const current = loadDeletionBarriers();
+  const next = current.filter((barrier) => {
+    const item = itemById.get(barrier.id);
+    return !item || item.updatedAt <= deletionBarrierVersion(barrier);
+  });
+  if (next.length !== current.length) saveDeletionBarriers(next);
 }
 
 function confirmDeletionBarriers(tombstones: ValidationRecordTombstone[]) {
@@ -124,9 +192,15 @@ function confirmDeletionBarriers(tombstones: ValidationRecordTombstone[]) {
 }
 
 function sortRecords(items: ForeignTradeValidationRecord[]) {
-  const deletionBarrierIds = new Set(loadDeletionBarriers().map((item) => item.id));
+  const deletionBarrierById = new Map(
+    loadDeletionBarriers().map((item) => [item.id, item]),
+  );
   return items
-    .filter((item) => !deletionBarrierIds.has(item.id))
+    .filter(isForeignTradeValidationRecord)
+    .filter((item) => {
+      const barrier = deletionBarrierById.get(item.id);
+      return !barrier || item.updatedAt > deletionBarrierVersion(barrier);
+    })
     .sort(
       (left, right) =>
         right.checkedAt - left.checkedAt ||
@@ -160,12 +234,16 @@ const validationRecordState = createServerBackedListState<
             tombstones?: ValidationRecordTombstone[];
           };
         };
+    const rawItems = payload?.data?.validationRecords;
+    const items = Array.isArray(rawItems)
+      ? rawItems.filter(isForeignTradeValidationRecord)
+      : null;
+    if (items) clearDeletionBarriersForNewerRecords(items);
+    const rawTombstones = payload?.data?.tombstones;
     return {
-      items: Array.isArray(payload?.data?.validationRecords)
-        ? payload.data.validationRecords
-        : null,
-      tombstones: Array.isArray(payload?.data?.tombstones)
-        ? payload.data.tombstones
+      items,
+      tombstones: Array.isArray(rawTombstones)
+        ? rawTombstones.filter(isValidationRecordTombstone)
         : [],
     };
   },
@@ -178,9 +256,29 @@ const validationRecordState = createServerBackedListState<
             tombstone?: ValidationRecordTombstone | null;
           };
         };
+    const item = payload?.data?.validationRecord;
+    const tombstone = payload?.data?.tombstone;
     return {
-      item: payload?.data?.validationRecord ?? null,
-      tombstone: payload?.data?.tombstone ?? null,
+      item: isForeignTradeValidationRecord(item) ? item : null,
+      tombstone: isValidationRecordTombstone(tombstone) ? tombstone : null,
+    };
+  },
+  parseDeleteData: (data) => {
+    const payload = data as
+      | null
+      | {
+          data?: {
+            validationRecord?: ForeignTradeValidationRecord | null;
+            tombstone?: ValidationRecordTombstone | null;
+          };
+        };
+    const rawItem = payload?.data?.validationRecord;
+    const item = isForeignTradeValidationRecord(rawItem) ? rawItem : null;
+    if (item) clearDeletionBarriersForNewerRecords([item]);
+    const tombstone = payload?.data?.tombstone;
+    return {
+      item,
+      tombstone: isValidationRecordTombstone(tombstone) ? tombstone : null,
     };
   },
   applyTombstones: (items, tombstones) => {
@@ -199,7 +297,20 @@ const validationRecordState = createServerBackedListState<
       }),
     );
   },
+  shouldResyncLocalItem: (item, context) => {
+    if (!isForeignTradeValidationRecord(item)) return false;
+    const barrier = loadDeletionBarriers().find((candidate) => candidate.id === item.id);
+    if (barrier && item.updatedAt <= deletionBarrierVersion(barrier)) return false;
+    const tombstone = context.tombstoneById.get(item.id);
+    if (tombstone && tombstone.deletedAt >= item.updatedAt) return false;
+    const serverItem = context.serverById.get(item.id);
+    return !isForeignTradeValidationRecord(serverItem) || item.updatedAt > serverItem.updatedAt;
+  },
 });
+
+function loadValidRecords() {
+  return validationRecordState.load().filter(isForeignTradeValidationRecord);
+}
 
 function retryDeletion(item: ValidationRecordDeletionBarrier) {
   const existing = deletionRetryById.get(item.id);
@@ -239,6 +350,13 @@ export function recordForeignTradeValidationResult(input: {
   source: ForeignTradeValidationRecordSource;
   artifactId?: string;
 }) {
+  if (
+    !isDataContractValidationResult(input.result) ||
+    (input.source !== "artifact" && input.source !== "data-contract") ||
+    (input.artifactId !== undefined && typeof input.artifactId !== "string")
+  ) {
+    throw new TypeError("Invalid foreign trade validation result");
+  }
   const now = Date.now();
   const record: ForeignTradeValidationRecord = {
     ...input.result,
@@ -248,16 +366,19 @@ export function recordForeignTradeValidationResult(input: {
     createdAt: now,
     updatedAt: now,
   };
-  validationRecordState.saveLocal([record, ...validationRecordState.load()]);
+  if (!isForeignTradeValidationRecord(record)) {
+    throw new TypeError("Invalid foreign trade validation record");
+  }
+  validationRecordState.saveLocal([record, ...loadValidRecords()]);
   validationRecordState.emit();
   void validationRecordState.syncItemToServer(record);
   return record.id;
 }
 
 export function removeForeignTradeValidationRecord(recordId: string) {
-  const currentRecords = validationRecordState.load();
+  const currentRecords = loadValidRecords();
   const current = currentRecords.find((record) => record.id === recordId);
-  if (current) addDeletionBarriers([current]);
+  if (current) addDeletionBarriers([{ id: current.id, updatedAt: current.updatedAt }]);
   validationRecordState.saveLocal(
     currentRecords.filter((record) => record.id !== recordId),
   );
@@ -268,8 +389,10 @@ export function removeForeignTradeValidationRecord(recordId: string) {
 }
 
 export function clearForeignTradeValidationRecords() {
-  const current = validationRecordState.load();
-  addDeletionBarriers(current);
+  const current = loadValidRecords();
+  addDeletionBarriers(
+    current.map((record) => ({ id: record.id, updatedAt: record.updatedAt })),
+  );
   validationRecordState.saveLocal([]);
   validationRecordState.emit();
   for (const record of current) {

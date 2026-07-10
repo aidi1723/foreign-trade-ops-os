@@ -4,6 +4,7 @@ import {
   clearForeignTradeValidationRecords,
   getForeignTradeValidationRecords,
   hydrateForeignTradeValidationRecords,
+  isForeignTradeValidationRecord,
   recordForeignTradeValidationResult,
   removeForeignTradeValidationRecord,
   type ForeignTradeValidationRecord,
@@ -22,6 +23,7 @@ const deleteFailures = new Map<string, number>();
 const offlineDeleteIds = new Set<string>();
 const DELETION_BARRIERS_KEY =
   "openclaw.foreign-trade-validation-record-pending-deletions.v1";
+const VALIDATION_RECORDS_KEY = "openclaw.foreign-trade-validation-records.v1";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -113,6 +115,19 @@ function result(checkedAt: number, filePath = "/tmp/leads.csv"): DataContractVal
   };
 }
 
+function validationRecord(
+  id: string,
+  updatedAt = 1_000,
+): ForeignTradeValidationRecord {
+  return {
+    ...result(updatedAt, `/tmp/${id}.csv`),
+    id,
+    source: "data-contract",
+    createdAt: updatedAt,
+    updatedAt,
+  };
+}
+
 describe("foreign trade validation records", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -147,6 +162,87 @@ describe("foreign trade validation records", () => {
     expect(records).toHaveLength(2);
     expect(records.map((record) => record.checkedAt)).toEqual([20, 10]);
     expect(new Set(records.map((record) => record.id)).size).toBe(2);
+  });
+
+  it("validates complete records and rejects malformed runtime fields", () => {
+    const record = validationRecord("record-1");
+    expect(isForeignTradeValidationRecord(record)).toBe(true);
+    expect(isForeignTradeValidationRecord({ ...record, source: "unknown" })).toBe(false);
+    expect(isForeignTradeValidationRecord({ ...record, artifactId: 42 })).toBe(false);
+    expect(isForeignTradeValidationRecord({ ...record, headers: ["lead_id", 42] })).toBe(false);
+    expect(isForeignTradeValidationRecord({ ...record, updatedAt: Infinity })).toBe(false);
+  });
+
+  it("rejects malformed record input without persisting or syncing it", () => {
+    expect(() =>
+      recordForeignTradeValidationResult({
+        result: { ...result(1), headers: ["lead_id", 42] } as DataContractValidationResult,
+        source: "data-contract",
+      }),
+    ).toThrow(TypeError);
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("drops malformed local records without exposing or resyncing them", async () => {
+    window.localStorage.setItem(
+      VALIDATION_RECORDS_KEY,
+      JSON.stringify([{ ...validationRecord("corrupt-local"), ok: "yes" }]),
+    );
+    const fetchMock = vi.mocked(fetch);
+
+    await hydrateForeignTradeValidationRecords(true);
+
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "POST"),
+    ).toHaveLength(0);
+  });
+
+  it("filters malformed records from hydration responses", async () => {
+    const valid = validationRecord("valid-server");
+    const invalid = { ...validationRecord("invalid-server"), checkedAt: "now" };
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({
+        ok: true,
+        data: { validationRecords: [invalid, valid], tombstones: [] },
+      }),
+    );
+
+    await hydrateForeignTradeValidationRecords(true);
+
+    expect(getForeignTradeValidationRecords().map((record) => record.id)).toEqual([
+      valid.id,
+    ]);
+  });
+
+  it("ignores a malformed record returned by an upsert response", async () => {
+    const fallbackFetch = createFetchMock();
+    let returnedMalformedRecord = false;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (init?.method === "POST" && !returnedMalformedRecord) {
+        returnedMalformedRecord = true;
+        const body = JSON.parse(String(init.body)) as {
+          validationRecord: ForeignTradeValidationRecord;
+        };
+        return jsonResponse({
+          ok: true,
+          data: {
+            validationRecord: { ...body.validationRecord, headers: [42] },
+            tombstone: null,
+          },
+        });
+      }
+      return fallbackFetch(input, init);
+    });
+
+    recordForeignTradeValidationResult({ result: result(1), source: "data-contract" });
+    await flushAsyncWork();
+
+    expect(getForeignTradeValidationRecords()[0]?.headers).toEqual([
+      "lead_id",
+      "extra",
+    ]);
   });
 
   it("keeps only the latest 200 records", () => {
@@ -209,6 +305,10 @@ describe("foreign trade validation records", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ updatedAt: record?.updatedAt }),
     });
+    const barriers = JSON.parse(
+      window.localStorage.getItem(DELETION_BARRIERS_KEY) ?? "[]",
+    ) as Record<string, unknown>[];
+    expect(Object.keys(barriers[0] ?? {}).sort()).toEqual(["id", "updatedAt"]);
   });
 
   it("clears locally and syncs one deletion for each previous record", () => {
@@ -314,6 +414,102 @@ describe("foreign trade validation records", () => {
     expect(reloadedRecords.getForeignTradeValidationRecords()).toEqual([]);
   });
 
+  it("shows a newer authoritative server record beyond a confirmed barrier", async () => {
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    const [record] = getForeignTradeValidationRecords();
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+    const newer = { ...record, updatedAt: record.updatedAt + 1 };
+    serverRecords.set(recordId, newer);
+
+    await hydrateForeignTradeValidationRecords(true);
+
+    expect(getForeignTradeValidationRecords()).toEqual([newer]);
+    const barriers = JSON.parse(
+      window.localStorage.getItem(DELETION_BARRIERS_KEY) ?? "[]",
+    ) as { id?: string }[];
+    expect(barriers.some((barrier) => barrier.id === recordId)).toBe(false);
+  });
+
+  it("accepts a newer authoritative record returned by DELETE conflict", async () => {
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    const [record] = getForeignTradeValidationRecords();
+    await flushAsyncWork();
+    const newer = { ...record, updatedAt: record.updatedAt + 1 };
+    const fallbackFetch = createFetchMock();
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (init?.method === "DELETE") {
+        serverRecords.set(recordId, newer);
+        return Promise.resolve(
+          jsonResponse({
+            ok: false,
+            data: { validationRecord: newer, tombstone: null },
+          }),
+        );
+      }
+      return fallbackFetch(input, init);
+    });
+
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+
+    expect(getForeignTradeValidationRecords()).toEqual([newer]);
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
+    await hydrateForeignTradeValidationRecords(true);
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE"),
+    ).toHaveLength(0);
+  });
+
+  it("rejects a malformed authoritative record returned by DELETE", async () => {
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    const [record] = getForeignTradeValidationRecords();
+    await flushAsyncWork();
+    const fallbackFetch = createFetchMock();
+    let returnedMalformedRecord = false;
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (init?.method === "DELETE" && !returnedMalformedRecord) {
+        returnedMalformedRecord = true;
+        return Promise.resolve(
+          jsonResponse({
+            ok: false,
+            data: {
+              validationRecord: {
+                ...record,
+                updatedAt: record.updatedAt + 1,
+                headers: [42],
+              },
+              tombstone: null,
+            },
+          }),
+        );
+      }
+      return fallbackFetch(input, init);
+    });
+
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
+    await hydrateForeignTradeValidationRecords(true);
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE"),
+    ).toHaveLength(1);
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+  });
+
   it("keeps a confirmed deletion barrier when an older POST response arrives late", async () => {
     const postResponse = deferred<Response>();
     const fallbackFetch = createFetchMock();
@@ -415,5 +611,33 @@ describe("foreign trade validation records", () => {
     ) as unknown[];
     expect(barriers).toHaveLength(400);
     expect(getForeignTradeValidationRecords()).toEqual([]);
+  });
+
+  it("normalizes legacy deletion entries on the next barrier save", async () => {
+    const legacy = validationRecord("legacy-deletion");
+    window.localStorage.setItem(
+      DELETION_BARRIERS_KEY,
+      JSON.stringify([{ ...legacy, confirmedDeletedAt: legacy.updatedAt }]),
+    );
+    const recordId = recordForeignTradeValidationResult({
+      result: result(2),
+      source: "data-contract",
+    });
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+
+    const barriers = JSON.parse(
+      window.localStorage.getItem(DELETION_BARRIERS_KEY) ?? "[]",
+    ) as Record<string, unknown>[];
+    for (const barrier of barriers) {
+      expect(Object.keys(barrier).sort()).toEqual(
+        barrier.confirmedDeletedAt === undefined
+          ? ["id", "updatedAt"]
+          : ["confirmedDeletedAt", "id", "updatedAt"],
+      );
+      expect(barrier).not.toHaveProperty("filePath");
+      expect(barrier).not.toHaveProperty("headers");
+      expect(barrier).not.toHaveProperty("message");
+    }
   });
 });
