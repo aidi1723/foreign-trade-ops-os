@@ -1,13 +1,28 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFileSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  truncate,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "csv-parse/sync";
 
 import {
   buildDefaultForeignTradeCleaningRules,
+  FOREIGN_TRADE_CLEANING_MAX_BYTES,
+  FOREIGN_TRADE_CLEANING_MAX_ROWS,
   type ForeignTradeCleaningRuleSet,
 } from "@/lib/foreign-trade-cleaning";
 import { dataContracts } from "@/lib/foreign-trade-workflows";
@@ -71,6 +86,15 @@ async function writeSource(name: string, content: string | Buffer) {
   return filePath;
 }
 
+async function getFileHandlePrototype(filePath: string) {
+  const probeHandle = await open(filePath, "r");
+  const prototype = Object.getPrototypeOf(probeHandle) as {
+    createReadStream: FileHandle["createReadStream"];
+  };
+  await probeHandle.close();
+  return prototype;
+}
+
 async function captureDirectory() {
   const entries = await readdir(allowedRoot);
   return Object.fromEntries(
@@ -102,7 +126,7 @@ describe("inspectForeignTradeCsvSource", () => {
     });
   });
 
-  it("rejects non-CSV paths, invalid UTF-8, oversized input, and symlinks with typed safe errors", async () => {
+  it("rejects non-CSV paths, invalid UTF-8, oversized input, and unsafe paths with typed errors", async () => {
     const textFile = await writeSource("leads.txt", "lead_id\n1\n");
     const invalidUtf8 = await writeSource("invalid.csv", Buffer.from([0x68, 0x0a, 0xff]));
     const oversized = await writeSource("large.csv", "header\nvalue\n");
@@ -129,6 +153,35 @@ describe("inspectForeignTradeCsvSource", () => {
       inspectForeignTradeCsvSource({ sourceFilePath: linked, allowedRoots: [allowedRoot] }),
       "UNSAFE_PATH",
     );
+    await expectCleaningError(
+      inspectForeignTradeCsvSource({ sourceFilePath: outside, allowedRoots: [allowedRoot] }),
+      "UNSAFE_PATH",
+    );
+  });
+
+  it("accepts the default byte limit and rejects one byte over it during preflight", async () => {
+    const sourceFilePath = await writeSource("sparse.csv", "");
+    await truncate(sourceFilePath, FOREIGN_TRADE_CLEANING_MAX_BYTES);
+
+    await expect(inspectForeignTradeCsvSource({
+      sourceFilePath,
+      allowedRoots: [allowedRoot],
+    })).resolves.toMatchObject({ size: FOREIGN_TRADE_CLEANING_MAX_BYTES });
+
+    await truncate(sourceFilePath, FOREIGN_TRADE_CLEANING_MAX_BYTES + 1);
+    const createReadStreamSpy = vi.spyOn(
+      await getFileHandlePrototype(sourceFilePath),
+      "createReadStream",
+    );
+    try {
+      await expectCleaningError(
+        inspectForeignTradeCsvSource({ sourceFilePath, allowedRoots: [allowedRoot] }),
+        "FILE_TOO_LARGE",
+      );
+      expect(createReadStreamSpy).not.toHaveBeenCalled();
+    } finally {
+      createReadStreamSpy.mockRestore();
+    }
   });
 });
 
@@ -326,10 +379,38 @@ describe("previewForeignTradeCsvCleaning", () => {
     );
   });
 
-  it("rejects invalid UTF-8, preflight overflow, and file growth with stable codes", async () => {
+  it("enforces the default data-row limit at exactly 100,000 rows", async () => {
+    const exactLimit = await writeSource(
+      "default-exact.csv",
+      `lead_id\n${"1\n".repeat(FOREIGN_TRADE_CLEANING_MAX_ROWS)}`,
+    );
+    const overLimit = await writeSource(
+      "default-over.csv",
+      `lead_id\n${"1\n".repeat(FOREIGN_TRADE_CLEANING_MAX_ROWS + 1)}`,
+    );
+    const validRules = rules({ lead_id: "lead_id" }, { dedupeEnabled: false, dedupeKeys: [] });
+
+    await expect(previewForeignTradeCsvCleaning({
+      sourceFilePath: exactLimit,
+      allowedRoots: [allowedRoot],
+      rules: validRules,
+    })).resolves.toMatchObject({
+      inputRowCount: FOREIGN_TRADE_CLEANING_MAX_ROWS,
+      outputRowCount: FOREIGN_TRADE_CLEANING_MAX_ROWS,
+    });
+    await expectCleaningError(
+      previewForeignTradeCsvCleaning({
+        sourceFilePath: overLimit,
+        allowedRoots: [allowedRoot],
+        rules: validRules,
+      }),
+      "ROW_LIMIT_EXCEEDED",
+    );
+  }, 20_000);
+
+  it("rejects invalid UTF-8 and preflight overflow with stable codes", async () => {
     const invalidUtf8 = await writeSource("invalid.csv", Buffer.from([0x68, 0x0a, 0xff]));
     const oversized = await writeSource("large.csv", "lead_id\n1\n");
-    const growing = await writeSource("growing.csv", `lead_id\n${"1\n".repeat(20_000)}`);
     const validRules = rules({ lead_id: "lead_id" }, { dedupeEnabled: false, dedupeKeys: [] });
 
     await expectCleaningError(
@@ -345,16 +426,37 @@ describe("previewForeignTradeCsvCleaning", () => {
       }),
       "FILE_TOO_LARGE",
     );
+  });
 
+  it("rejects growth after descriptor preflight through the during-pass byte limit", async () => {
+    const growing = await writeSource("growing.csv", "lead_id\n1\n");
     const initialSize = (await readFile(growing)).length;
-    const pendingPreview = previewForeignTradeCsvCleaning({
-      sourceFilePath: growing,
-      allowedRoots: [allowedRoot],
-      rules: validRules,
-      maxBytes: initialSize,
+    const validRules = rules({ lead_id: "lead_id" }, { dedupeEnabled: false, dedupeKeys: [] });
+    const fileHandlePrototype = await getFileHandlePrototype(growing);
+    const originalCreateReadStream = fileHandlePrototype.createReadStream;
+    const createReadStreamSpy = vi.spyOn(fileHandlePrototype, "createReadStream").mockImplementation(function (
+      this: FileHandle,
+      options,
+    ) {
+      appendFileSync(growing, "2\n");
+      return originalCreateReadStream.call(this, options);
     });
-    await writeFile(growing, `${"1\n".repeat(20_000)}extra\n`, { flag: "a" });
-    await expectCleaningError(pendingPreview, "FILE_TOO_LARGE");
+
+    try {
+      await expectCleaningError(
+        previewForeignTradeCsvCleaning({
+          sourceFilePath: growing,
+          allowedRoots: [allowedRoot],
+          rules: validRules,
+          maxBytes: initialSize,
+        }),
+        "FILE_TOO_LARGE",
+      );
+      expect(createReadStreamSpy).toHaveBeenCalledTimes(1);
+      expect((await readFile(growing)).length).toBeGreaterThan(initialSize);
+    } finally {
+      createReadStreamSpy.mockRestore();
+    }
   });
 });
 
@@ -363,12 +465,18 @@ describe("writeForeignTradeCleanedCsv", () => {
     const source = "lead_id,company_name,email,legacy_note\n 1 ,\"Acme, Inc\",x@example.com,note\n";
     const sourceFilePath = await writeSource("leads.csv", source);
     const destinationFilePath = path.join(allowedRoot, "cleaned.csv");
+    const cleaningRules = fixtureRules();
+    const standalonePreview = await previewForeignTradeCsvCleaning({
+      sourceFilePath,
+      allowedRoots: [allowedRoot],
+      rules: cleaningRules,
+    });
 
     const result = await writeForeignTradeCleanedCsv({
       sourceFilePath,
       destinationFilePath,
       allowedRoots: [allowedRoot],
-      rules: fixtureRules(),
+      rules: cleaningRules,
     });
     const output = await readFile(destinationFilePath);
     const records = parse(output, { bom: true, columns: false });
@@ -380,7 +488,7 @@ describe("writeForeignTradeCleanedCsv", () => {
     ]);
     expect(output.toString("utf8")).toContain('"Acme, Inc"');
     expect(result).toEqual({
-      preview: expect.objectContaining({ sourceFingerprint: sha256(source), inputRowCount: 1, outputRowCount: 1 }),
+      preview: standalonePreview,
       processedSourceFingerprint: sha256(source),
       outputFingerprint: sha256(output),
       outputSize: output.length,
