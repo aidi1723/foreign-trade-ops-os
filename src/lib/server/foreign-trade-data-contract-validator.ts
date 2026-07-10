@@ -1,4 +1,4 @@
-import { lstat, open } from "node:fs/promises";
+import { lstat, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import type {
@@ -9,7 +9,12 @@ import {
   dataContracts,
   type DataContract,
 } from "@/lib/foreign-trade-workflows";
-import { resolveSafeForeignTradeLocalFile } from "@/lib/server/foreign-trade-local-path";
+import { ForeignTradeCleaningError } from "@/lib/server/foreign-trade-cleaning-error";
+import {
+  defaultForeignTradeAllowedRoots,
+  isForeignTradeLocalPathLexicallyAllowed,
+  openSafeForeignTradeLocalFile,
+} from "@/lib/server/foreign-trade-local-path";
 
 export type {
   DataContractValidationResult,
@@ -55,16 +60,11 @@ function emptyResult(
   };
 }
 
-async function readFirstLine(filePath: string) {
-  const file = await open(filePath, "r");
-  try {
-    const buffer = Buffer.alloc(HEADER_READ_BYTES);
-    const result = await file.read(buffer, 0, HEADER_READ_BYTES, 0);
-    const text = buffer.subarray(0, result.bytesRead).toString("utf8");
-    return text.split(/\r?\n/, 1)[0] ?? "";
-  } finally {
-    await file.close();
-  }
+async function readFirstLine(file: FileHandle) {
+  const buffer = Buffer.alloc(HEADER_READ_BYTES);
+  const result = await file.read(buffer, 0, HEADER_READ_BYTES, 0);
+  const text = buffer.subarray(0, result.bytesRead).toString("utf8");
+  return text.split(/\r?\n/, 1)[0] ?? "";
 }
 
 function parseCsvHeader(line: string) {
@@ -117,6 +117,11 @@ export async function validateDataContractCsvFile(
     return emptyResult(input, contract, "unsupported-file-type", buildMessage("unsupported-file-type", [], []));
   }
 
+  const allowedRoots = input.allowedRoots ?? defaultForeignTradeAllowedRoots();
+  if (!isForeignTradeLocalPathLexicallyAllowed(input.filePath, allowedRoots)) {
+    return emptyResult(input, contract, "blocked-path", buildMessage("blocked-path", [], []));
+  }
+
   try {
     const fileStat = await lstat(input.filePath);
     if (!fileStat.isFile() && !fileStat.isSymbolicLink()) {
@@ -126,14 +131,22 @@ export async function validateDataContractCsvFile(
     return emptyResult(input, contract, "missing-file", buildMessage("missing-file", [], []));
   }
 
-  let safeFilePath: string;
+  let openedFile;
   try {
-    safeFilePath = await resolveSafeForeignTradeLocalFile(input.filePath, input.allowedRoots);
-  } catch {
-    return emptyResult(input, contract, "blocked-path", buildMessage("blocked-path", [], []));
+    openedFile = await openSafeForeignTradeLocalFile(input.filePath, allowedRoots);
+  } catch (error) {
+    if (error instanceof ForeignTradeCleaningError && error.code === "UNSAFE_PATH") {
+      return emptyResult(input, contract, "blocked-path", buildMessage("blocked-path", [], []));
+    }
+    throw error;
   }
 
-  const headers = parseCsvHeader(await readFirstLine(safeFilePath));
+  let headers: string[];
+  try {
+    headers = parseCsvHeader(await readFirstLine(openedFile.fileHandle));
+  } finally {
+    await openedFile.fileHandle.close();
+  }
   const expectedFields = contract.fields.map((field) => field.key);
   const requiredFields = contract.fields.filter((field) => field.required).map((field) => field.key);
   const missingFields = expectedFields.filter((field) => !headers.includes(field));

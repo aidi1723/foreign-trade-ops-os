@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import * as localPath from "@/lib/server/foreign-trade-local-path";
 import { validateDataContractCsvFile } from "@/lib/server/foreign-trade-data-contract-validator";
 
 let tmpDir: string;
@@ -128,5 +129,42 @@ describe("foreign trade data contract validator", () => {
       status: "missing-file",
       rowContentInspected: false,
     });
+  });
+
+  it.each(["missing", "directory"])("blocks an outside %s path without revealing its existence", async (kind) => {
+    const outsideRoot = await mkdtemp(path.join(os.tmpdir(), "foreign-trade-outside-"));
+    const outsidePath = path.join(outsideRoot, `${kind}.csv`);
+    if (kind === "directory") await mkdir(outsidePath);
+
+    try {
+      await expect(
+        validateDataContractCsvFile({
+          contractId: "lead",
+          filePath: outsidePath,
+          allowedRoots: [tmpDir],
+        }),
+      ).resolves.toMatchObject({
+        ok: false,
+        status: "blocked-path",
+        rowContentInspected: false,
+      });
+    } finally {
+      await rm(outsideRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("rethrows unknown safe-open errors", async () => {
+    const csvPath = path.join(tmpDir, "leads.csv");
+    const systemError = new Error("simulated fstat failure");
+    await writeFile(csvPath, "lead_id\n");
+    vi.spyOn(localPath, "openSafeForeignTradeLocalFile").mockRejectedValueOnce(systemError);
+
+    await expect(
+      validateDataContractCsvFile({
+        contractId: "lead",
+        filePath: csvPath,
+        allowedRoots: [tmpDir],
+      }),
+    ).rejects.toBe(systemError);
   });
 });

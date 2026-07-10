@@ -1,4 +1,5 @@
-import { lstat, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, open, realpath, type FileHandle } from "node:fs/promises";
 import path from "node:path";
 
 import { foreignTradeProjects } from "@/lib/foreign-trade-workflows";
@@ -19,6 +20,14 @@ function isWithin(root: string, candidate: string) {
   );
 }
 
+export function isForeignTradeLocalPathLexicallyAllowed(
+  filePath: string,
+  allowedRoots = defaultForeignTradeAllowedRoots(),
+) {
+  const resolvedFilePath = path.resolve(filePath);
+  return allowedRoots.some((root) => isWithin(path.resolve(root), resolvedFilePath));
+}
+
 async function hasOnlyNonSymlinkComponents(root: string, filePath: string) {
   const relative = path.relative(root, filePath);
   const components = relative === "" ? [] : relative.split(path.sep);
@@ -35,9 +44,9 @@ async function hasOnlyNonSymlinkComponents(root: string, filePath: string) {
   return true;
 }
 
-export async function resolveSafeForeignTradeLocalFile(
+async function resolveSafeForeignTradeLocalFilePath(
   filePath: string,
-  allowedRoots = defaultForeignTradeAllowedRoots(),
+  allowedRoots: string[],
 ): Promise<string> {
   const resolvedFilePath = path.resolve(filePath);
 
@@ -62,4 +71,66 @@ export async function resolveSafeForeignTradeLocalFile(
   }
 
   throw new ForeignTradeCleaningError("UNSAFE_PATH", UNSAFE_PATH_MESSAGE);
+}
+
+export async function resolveSafeForeignTradeLocalFile(
+  filePath: string,
+  allowedRoots = defaultForeignTradeAllowedRoots(),
+): Promise<string> {
+  return resolveSafeForeignTradeLocalFilePath(filePath, allowedRoots);
+}
+
+export type OpenedSafeForeignTradeLocalFile = {
+  fileHandle: FileHandle;
+  safeFilePath: string;
+};
+
+export type ForeignTradeLocalFileOpener = (
+  filePath: string,
+  flags: number,
+) => Promise<FileHandle>;
+
+function unsafePathError() {
+  return new ForeignTradeCleaningError("UNSAFE_PATH", UNSAFE_PATH_MESSAGE);
+}
+
+export async function openSafeForeignTradeLocalFile(
+  filePath: string,
+  allowedRoots = defaultForeignTradeAllowedRoots(),
+  openFile: ForeignTradeLocalFileOpener = open,
+): Promise<OpenedSafeForeignTradeLocalFile> {
+  const safeFilePath = await resolveSafeForeignTradeLocalFilePath(filePath, allowedRoots);
+  let fileHandle: FileHandle;
+
+  try {
+    fileHandle = await openFile(safeFilePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch {
+    throw unsafePathError();
+  }
+
+  try {
+    const openedStat = await fileHandle.stat();
+    if (!openedStat.isFile()) throw unsafePathError();
+
+    const postvalidatedPath = await resolveSafeForeignTradeLocalFilePath(filePath, allowedRoots);
+    let pathStat;
+    try {
+      pathStat = await lstat(postvalidatedPath);
+    } catch {
+      throw unsafePathError();
+    }
+
+    if (
+      !pathStat.isFile() ||
+      openedStat.dev !== pathStat.dev ||
+      openedStat.ino !== pathStat.ino
+    ) {
+      throw unsafePathError();
+    }
+
+    return { fileHandle, safeFilePath: postvalidatedPath };
+  } catch (error) {
+    await fileHandle.close().catch(() => undefined);
+    throw error;
+  }
 }

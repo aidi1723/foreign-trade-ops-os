@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, open, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
 import { ForeignTradeCleaningError } from "@/lib/server/foreign-trade-cleaning-error";
-import { resolveSafeForeignTradeLocalFile } from "@/lib/server/foreign-trade-local-path";
+import {
+  isForeignTradeLocalPathLexicallyAllowed,
+  openSafeForeignTradeLocalFile,
+  resolveSafeForeignTradeLocalFile,
+} from "@/lib/server/foreign-trade-local-path";
 
 let tmpDir: string;
 let allowedRoot: string;
@@ -25,6 +29,21 @@ async function expectUnsafe(filePath: string, roots = [allowedRoot]) {
   try {
     await resolveSafeForeignTradeLocalFile(filePath, roots);
     throw new Error("expected path resolution to fail");
+  } catch (error) {
+    expect(error).toBeInstanceOf(ForeignTradeCleaningError);
+    expect(error).toMatchObject({ code: "UNSAFE_PATH" });
+  }
+}
+
+async function expectUnsafeOpen(
+  filePath: string,
+  roots = [allowedRoot],
+  openFile?: (filePath: string, flags: number) => ReturnType<typeof open>,
+) {
+  try {
+    const opened = await openSafeForeignTradeLocalFile(filePath, roots, openFile);
+    await opened.fileHandle.close();
+    throw new Error("expected safe open to fail");
   } catch (error) {
     expect(error).toBeInstanceOf(ForeignTradeCleaningError);
     expect(error).toMatchObject({ code: "UNSAFE_PATH" });
@@ -53,6 +72,13 @@ describe("resolveSafeForeignTradeLocalFile", () => {
 
   it("rejects a missing path", async () => {
     await expectUnsafe(path.join(allowedRoot, "missing.csv"));
+  });
+
+  it("rejects an absent configured root with a typed error", async () => {
+    await expectUnsafeOpen(
+      path.join(tmpDir, "absent-root", "leads.csv"),
+      [path.join(tmpDir, "absent-root")],
+    );
   });
 
   it("rejects a symlink file pointing outside the allowed root", async () => {
@@ -92,6 +118,11 @@ describe("resolveSafeForeignTradeLocalFile", () => {
     await expectUnsafe(filePath);
   });
 
+  it("checks lexical authorization without touching the filesystem", () => {
+    expect(isForeignTradeLocalPathLexicallyAllowed(path.join(allowedRoot, "missing.csv"), [allowedRoot])).toBe(true);
+    expect(isForeignTradeLocalPathLexicallyAllowed(path.join(outsideRoot, "missing.csv"), [allowedRoot])).toBe(false);
+  });
+
   it("allows an in-root path component whose name starts with two dots", async () => {
     const filePath = path.join(allowedRoot, "..archive", "leads.csv");
     await mkdir(path.dirname(filePath));
@@ -108,5 +139,55 @@ describe("resolveSafeForeignTradeLocalFile", () => {
     await symlink(actualRoot, linkedRoot);
 
     await expectUnsafe(path.join(linkedRoot, "leads.csv"), [linkedRoot]);
+  });
+
+  it("returns an open handle bound to the validated regular file", async () => {
+    const filePath = path.join(allowedRoot, "leads.csv");
+    await writeFile(filePath, "lead_id\nlead-1\n");
+
+    const opened = await openSafeForeignTradeLocalFile(filePath, [allowedRoot]);
+    try {
+      const buffer = Buffer.alloc(64);
+      const { bytesRead } = await opened.fileHandle.read(buffer, 0, buffer.length, 0);
+      expect(buffer.subarray(0, bytesRead).toString("utf8")).toBe("lead_id\nlead-1\n");
+      expect(opened.safeFilePath).toBe(await realpath(filePath));
+    } finally {
+      await opened.fileHandle.close();
+    }
+  });
+
+  it("rejects replacement by an outside symlink immediately before open", async () => {
+    const filePath = path.join(allowedRoot, "leads.csv");
+    const outsideFile = path.join(outsideRoot, "outside.csv");
+    await writeFile(filePath, "safe\n");
+    await writeFile(outsideFile, "outside-secret\n");
+    const replaceBeforeOpen = async (openedPath: string, flags: number) => {
+      await rm(openedPath);
+      await symlink(outsideFile, openedPath);
+      return open(openedPath, flags);
+    };
+
+    await expectUnsafeOpen(filePath, [allowedRoot], replaceBeforeOpen);
+  });
+
+  it("rejects post-open path replacement and closes the rejected handle", async () => {
+    const filePath = path.join(allowedRoot, "leads.csv");
+    const openedPath = path.join(allowedRoot, "opened.csv");
+    const outsideFile = path.join(outsideRoot, "outside.csv");
+    await writeFile(filePath, "safe\n");
+    await writeFile(outsideFile, "outside-secret\n");
+    let capturedHandle: Awaited<ReturnType<typeof open>> | undefined;
+    const replaceAfterOpen = async (requestedPath: string, flags: number) => {
+      capturedHandle = await open(requestedPath, flags);
+      await rename(requestedPath, openedPath);
+      await link(outsideFile, requestedPath);
+      return capturedHandle;
+    };
+
+    await expectUnsafeOpen(filePath, [allowedRoot], replaceAfterOpen);
+    expect(await readFile(openedPath, "utf8")).toBe("safe\n");
+    expect(await readFile(filePath, "utf8")).toBe("outside-secret\n");
+    expect(capturedHandle).toBeDefined();
+    await expect(capturedHandle!.stat()).rejects.toMatchObject({ code: "EBADF" });
   });
 });
