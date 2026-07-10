@@ -114,7 +114,7 @@ describe("foreign trade cleaning rules", () => {
   it("matches headers independently of locale-specific case folding", () => {
     const localeLowerCase = vi
       .spyOn(String.prototype, "toLocaleLowerCase")
-      .mockImplementation(function localeSensitiveLowerCase() {
+      .mockImplementation(function localeSensitiveLowerCase(this: string) {
         return this.toString().replaceAll("I", "ı").toLowerCase();
       });
 
