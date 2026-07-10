@@ -23,7 +23,7 @@ import {
   buildForeignTradeCleaningPlan,
   getArtifactDataContracts,
 } from "@/lib/foreign-trade-artifact-contracts";
-import type { DataContractValidationResult } from "@/lib/server/foreign-trade-data-contract-validator";
+import type { DataContractValidationResult } from "@/lib/foreign-trade-data-contract-validation";
 import type { ForeignTradeArtifactHealth } from "@/lib/server/foreign-trade-artifact-health";
 import type { ForeignTradeProjectHealth } from "@/lib/server/foreign-trade-project-health";
 import {

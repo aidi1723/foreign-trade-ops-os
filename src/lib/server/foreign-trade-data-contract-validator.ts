@@ -1,37 +1,20 @@
 import { open, stat } from "node:fs/promises";
 import path from "node:path";
 
+import type {
+  DataContractValidationResult,
+  DataContractValidationStatus,
+} from "@/lib/foreign-trade-data-contract-validation";
 import {
   dataContracts,
   foreignTradeProjects,
   type DataContract,
 } from "@/lib/foreign-trade-workflows";
 
-export type DataContractValidationStatus =
-  | "valid"
-  | "warning"
-  | "invalid"
-  | "missing-file"
-  | "blocked-path"
-  | "unsupported-file-type"
-  | "unknown-contract";
-
-export type DataContractValidationResult = {
-  ok: boolean;
-  status: DataContractValidationStatus;
-  contractId: string;
-  contractTitle: string;
-  filePath: string;
-  headers: string[];
-  expectedFields: string[];
-  requiredFields: string[];
-  missingFields: string[];
-  missingRequiredFields: string[];
-  extraHeaders: string[];
-  rowContentInspected: false;
-  message: string;
-  checkedAt: number;
-};
+export type {
+  DataContractValidationResult,
+  DataContractValidationStatus,
+} from "@/lib/foreign-trade-data-contract-validation";
 
 export type ValidateDataContractCsvFileInput = {
   contractId: string;
