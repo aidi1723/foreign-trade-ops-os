@@ -169,6 +169,19 @@ function taskStatusClassName(status: TaskStatus) {
   return "border-white/10 bg-white/5 text-slate-300";
 }
 
+function validationRecordSnapshotsEqual(
+  current: ForeignTradeValidationRecord[],
+  next: ForeignTradeValidationRecord[],
+) {
+  return (
+    current.length === next.length &&
+    current.every(
+      (record, index) =>
+        record.id === next[index]?.id && record.updatedAt === next[index]?.updatedAt,
+    )
+  );
+}
+
 export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   const [activeTab, setActiveTab] = useState<TabId>("console");
   const [selectedPlaybookId, setSelectedPlaybookId] = useState(foreignTradePlaybooks[0]?.id ?? "");
@@ -283,10 +296,21 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
 
   useEffect(() => {
     if (props.state !== "open" && props.state !== "opening") return;
-    const sync = () => setValidationRecords(getForeignTradeValidationRecords());
+    let cancelled = false;
+    const sync = () => {
+      if (cancelled) return;
+      const nextRecords = getForeignTradeValidationRecords();
+      setValidationRecords((current) =>
+        validationRecordSnapshotsEqual(current, nextRecords) ? current : nextRecords,
+      );
+    };
     sync();
     void hydrateForeignTradeValidationRecords().then(sync);
-    return subscribeForeignTradeValidationRecords(sync);
+    const unsubscribe = subscribeForeignTradeValidationRecords(sync);
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [props.state]);
 
   const startSelectedWorkflow = () => {
@@ -1707,14 +1731,27 @@ function ValidationHistory({
     });
     return Array.from(contracts, ([id, title]) => ({ id, title }));
   }, [records]);
+  const effectiveContractFilter =
+    contractFilter === "all" ||
+    contractOptions.some((contract) => contract.id === contractFilter)
+      ? contractFilter
+      : "all";
+
+  useEffect(() => {
+    if (contractFilter !== effectiveContractFilter) {
+      setContractFilter(effectiveContractFilter);
+    }
+  }, [contractFilter, effectiveContractFilter]);
+
   const filteredRecords = useMemo(
     () =>
       records.filter(
         (record) =>
-          (contractFilter === "all" || record.contractId === contractFilter) &&
+          (effectiveContractFilter === "all" ||
+            record.contractId === effectiveContractFilter) &&
           (statusFilter === "all" || record.status === statusFilter),
       ),
-    [contractFilter, records, statusFilter],
+    [effectiveContractFilter, records, statusFilter],
   );
 
   const clearHistory = () => {
@@ -1728,17 +1765,25 @@ function ValidationHistory({
   };
 
   return (
-    <section className="w-full rounded-lg border border-white/10 bg-white/[0.04] p-4">
+    <section
+      aria-labelledby="foreign-trade-validation-history-heading"
+      className="w-full rounded-lg border border-white/10 bg-white/[0.04] p-4"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-baseline gap-3">
-          <h3 className="text-base font-semibold text-white">校验历史</h3>
+          <h3
+            id="foreign-trade-validation-history-heading"
+            className="text-base font-semibold text-white"
+          >
+            校验历史
+          </h3>
           <span className="text-xs text-slate-400">{records.length} 条记录</span>
         </div>
         <div className="flex max-w-full flex-wrap items-end gap-2">
           <label className="min-w-[150px] text-xs text-slate-400">
             合同筛选
             <select
-              value={contractFilter}
+              value={effectiveContractFilter}
               onChange={(event) => setContractFilter(event.target.value)}
               className="mt-1 h-9 w-full rounded-md border border-white/10 bg-slate-950 px-2 text-sm text-slate-100 outline-none transition focus:border-cyan-300 focus-visible:ring-2 focus-visible:ring-cyan-300/40"
             >

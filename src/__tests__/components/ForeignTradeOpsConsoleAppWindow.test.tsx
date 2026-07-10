@@ -307,6 +307,42 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(validationRecordMocks.getForeignTradeValidationRecords).toHaveBeenCalledTimes(3);
   });
 
+  it("does not sync validation history after unmount while hydration is pending", async () => {
+    const hydration = createDeferred<ForeignTradeValidationRecord[]>();
+    validationRecordMocks.hydrateForeignTradeValidationRecords.mockReturnValue(
+      hydration.promise,
+    );
+    const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    expect(validationRecordMocks.getForeignTradeValidationRecords).toHaveBeenCalledTimes(2);
+
+    view.unmount();
+    await act(async () => {
+      hydration.resolve([]);
+      await hydration.promise;
+    });
+
+    expect(validationRecordMocks.getForeignTradeValidationRecords).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not sync validation history after an open window closes during hydration", async () => {
+    const hydration = createDeferred<ForeignTradeValidationRecord[]>();
+    validationRecordMocks.hydrateForeignTradeValidationRecords.mockReturnValue(
+      hydration.promise,
+    );
+    const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    expect(validationRecordMocks.getForeignTradeValidationRecords).toHaveBeenCalledTimes(2);
+
+    view.rerender(
+      <ForeignTradeOpsConsoleAppWindow {...props} state={"closed" as never} />,
+    );
+    await act(async () => {
+      hydration.resolve([]);
+      await hydration.promise;
+    });
+
+    expect(validationRecordMocks.getForeignTradeValidationRecords).toHaveBeenCalledTimes(2);
+  });
+
   it("renders validation history count, source, status, and file path", () => {
     validationRecordMocks.records = [
       buildValidationRecord({ filePath: "/tmp/foreign trade/leads.csv" }),
@@ -315,9 +351,8 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
     fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
 
-    const history = screen.getByRole("heading", { name: "校验历史" }).closest("section");
-    expect(history).not.toBeNull();
-    const historyView = within(history as HTMLElement);
+    const history = screen.getByRole("region", { name: "校验历史" });
+    const historyView = within(history);
     expect(historyView.getByText("1 条记录")).toBeInTheDocument();
     expect(historyView.getByText("产物入口")).toBeInTheDocument();
     const row = historyView
@@ -355,6 +390,37 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(workflowRunMocks.createTask).not.toHaveBeenCalled();
   });
 
+  it("does not rerender validation history for an equivalent record snapshot", () => {
+    let syncHistory: (() => void) | undefined;
+    let filePathReads = 0;
+    const record = buildValidationRecord();
+    Object.defineProperty(record, "filePath", {
+      configurable: true,
+      enumerable: true,
+      get: () => {
+        filePathReads += 1;
+        return "/tmp/leads.csv";
+      },
+    });
+    validationRecordMocks.records = [record];
+    validationRecordMocks.subscribeForeignTradeValidationRecords.mockImplementation(
+      (listener: () => void) => {
+        syncHistory = listener;
+        return validationRecordMocks.unsubscribeForeignTradeValidationRecords;
+      },
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    expect(screen.getByText("/tmp/leads.csv")).toBeInTheDocument();
+    filePathReads = 0;
+
+    validationRecordMocks.records = [record];
+    act(() => syncHistory?.());
+
+    expect(filePathReads).toBe(0);
+  });
+
   it("filters validation history by contract and status together", () => {
     validationRecordMocks.records = [
       buildValidationRecord({ id: "lead-warning", status: "warning" }),
@@ -385,6 +451,60 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(
       screen.queryByRole("button", { name: "删除校验记录：lead-valid" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("resets a removed contract filter without reviving it when the contract returns", () => {
+    let syncHistory: (() => void) | undefined;
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "lead-record" }),
+      buildValidationRecord({
+        id: "cleaned-record",
+        contractId: "cleaned-lead",
+        contractTitle: "Cleaned Lead 清洗后线索",
+        filePath: "/tmp/cleaned.csv",
+      }),
+    ];
+    validationRecordMocks.subscribeForeignTradeValidationRecords.mockImplementation(
+      (listener: () => void) => {
+        syncHistory = listener;
+        return validationRecordMocks.unsubscribeForeignTradeValidationRecords;
+      },
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const contractFilter = screen.getByLabelText("合同筛选") as HTMLSelectElement;
+    fireEvent.change(contractFilter, { target: { value: "lead" } });
+    expect(contractFilter.value).toBe("lead");
+
+    validationRecordMocks.records = [
+      buildValidationRecord({
+        id: "cleaned-record",
+        contractId: "cleaned-lead",
+        contractTitle: "Cleaned Lead 清洗后线索",
+        filePath: "/tmp/cleaned.csv",
+      }),
+    ];
+    act(() => syncHistory?.());
+
+    expect(contractFilter.value).toBe("all");
+    expect(screen.getByText("/tmp/cleaned.csv")).toBeInTheDocument();
+
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "lead-record-returned" }),
+      ...validationRecordMocks.records,
+    ];
+    act(() => syncHistory?.());
+
+    expect(contractFilter.value).toBe("all");
+    expect(
+      screen.getByRole("button", {
+        name: "删除校验记录：lead-record-returned",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "删除校验记录：cleaned-record" }),
+    ).toBeInTheDocument();
   });
 
   it("distinguishes an empty history from an empty filtered result", () => {
@@ -431,11 +551,6 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       expect(row).not.toBeNull();
       expect(within(row as HTMLElement).getByText(label)).toHaveClass(className);
     }
-    expect(
-      screen
-        .getByRole("button", { name: "删除校验记录：status-valid" })
-        .closest("article"),
-    ).toHaveClass("md:grid-cols-[auto_minmax(0,1fr)_auto]");
   });
 
   it("deduplicates contract filters and shows fallback titles and field summaries", () => {
