@@ -453,6 +453,161 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(screen.getByText("artifacts/leads/sample.csv")).toBeInTheDocument();
   });
 
+  it("shows artifact data contracts and field-check actions", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/artifacts/health")) {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              health: [
+                {
+                  artifactId: "cleaned-lead-table",
+                  label: "清洗后客户表",
+                  ownerModule: "客户清洗",
+                  projectPath: "/Volumes/MacSSD/项目开发/外贸全流程",
+                  expectedPathPattern: "artifacts/leads/*.csv",
+                  expectedDirectory: "artifacts/leads",
+                  status: "ready",
+                  recentFiles: [
+                    {
+                      name: "sample.csv",
+                      relativePath: "artifacts/leads/sample.csv",
+                      modifiedAt: 1,
+                      size: 128,
+                    },
+                  ],
+                  message: "发现 1 个产物",
+                  checkedAt: 1,
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          ok: true,
+          json: async () => ({ ok: true, health: [] }),
+        };
+      }),
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+
+    expect(screen.getByText("Lead 客户线索")).toBeInTheDocument();
+    expect(screen.getByText("Cleaned Lead 清洗后线索")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getAllByRole("button", { name: /检查此产物字段/ }).length).toBeGreaterThan(0);
+    });
+  });
+
+  it("validates a recent CSV artifact and creates a non-destructive cleaning plan task", async () => {
+    workflowRunMocks.createTask.mockClear();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes("/artifacts/health")) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            health: [
+              {
+                artifactId: "cleaned-lead-table",
+                label: "清洗后客户表",
+                ownerModule: "客户清洗",
+                projectPath: "/Volumes/MacSSD/项目开发/外贸全流程",
+                expectedPathPattern: "artifacts/leads/*.csv",
+                expectedDirectory: "artifacts/leads",
+                status: "ready",
+                recentFiles: [
+                  {
+                    name: "sample.csv",
+                    relativePath: "artifacts/leads/sample.csv",
+                    modifiedAt: 1,
+                    size: 128,
+                  },
+                ],
+                message: "发现 1 个产物",
+                checkedAt: 1,
+              },
+            ],
+          }),
+        };
+      }
+      if (url.includes("/data-contracts/validate")) {
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            result: {
+              ok: true,
+              status: "invalid",
+              contractId: "cleaned-lead",
+              contractTitle: "Cleaned Lead 清洗后线索",
+              filePath: "/Volumes/MacSSD/项目开发/外贸全流程/artifacts/leads/sample.csv",
+              headers: ["lead_id", "unexpected_column"],
+              expectedFields: ["lead_id", "duplicate_key"],
+              requiredFields: ["lead_id", "duplicate_key"],
+              missingFields: ["duplicate_key"],
+              missingRequiredFields: ["duplicate_key"],
+              extraHeaders: ["unexpected_column"],
+              rowContentInspected: false,
+              message: "缺少必填字段：duplicate_key",
+              checkedAt: 1,
+            },
+          }),
+        };
+      }
+      return {
+        ok: true,
+        json: async () => ({ ok: true, health: [] }),
+      };
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    const inspectButton = await screen.findByRole("button", {
+      name: "检查此产物字段：artifacts/leads/sample.csv",
+    });
+
+    fireEvent.click(inspectButton);
+
+    await waitFor(() => {
+      expect(screen.getByText("缺少必填字段：duplicate_key")).toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/runtime/foreign-trade/data-contracts/validate",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({
+          contractId: "cleaned-lead",
+          filePath: "/Volumes/MacSSD/项目开发/外贸全流程/artifacts/leads/sample.csv",
+        }),
+      }),
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "生成清洗计划" }));
+
+    expect(workflowRunMocks.createTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: "外贸清洗计划：Cleaned Lead 清洗后线索",
+        status: "queued",
+        detail: expect.stringContaining("不得覆盖源文件"),
+        workflowSource: "foreign-trade-ops",
+        workflowScenarioId: "foreign-trade:cleaning-plan",
+        workflowStageId: "cleaning-plan:cleaned-lead",
+        workflowNextStep: "人工复核清洗计划：Cleaned Lead 清洗后线索",
+        workflowTriggerType: "manual",
+      }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("已生成清洗计划任务");
+  });
+
   it("copies data contract templates and creates local field check tasks", () => {
     workflowRunMocks.createTask.mockClear();
     const writeText = vi.fn();

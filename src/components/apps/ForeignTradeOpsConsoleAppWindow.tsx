@@ -19,6 +19,10 @@ import type { AppWindowProps } from "@/apps/types";
 import { AppToast } from "@/components/AppToast";
 import { AppWindowShell } from "@/components/windows/AppWindowShell";
 import { useTimedToast } from "@/hooks/useTimedToast";
+import {
+  buildForeignTradeCleaningPlan,
+  getArtifactDataContracts,
+} from "@/lib/foreign-trade-artifact-contracts";
 import type { DataContractValidationResult } from "@/lib/server/foreign-trade-data-contract-validator";
 import type { ForeignTradeArtifactHealth } from "@/lib/server/foreign-trade-artifact-health";
 import type { ForeignTradeProjectHealth } from "@/lib/server/foreign-trade-project-health";
@@ -369,6 +373,26 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     showToast("已生成字段检查任务", "ok");
   };
 
+  const createCleaningPlanTask = (validation: DataContractValidationResult) => {
+    createTask({
+      name: `外贸清洗计划：${validation.contractTitle}`,
+      status: "queued",
+      detail: buildForeignTradeCleaningPlan({
+        contractTitle: validation.contractTitle,
+        filePath: validation.filePath,
+        headers: validation.headers,
+        missingRequiredFields: validation.missingRequiredFields,
+        extraHeaders: validation.extraHeaders,
+      }),
+      workflowScenarioId: "foreign-trade:cleaning-plan",
+      workflowStageId: `cleaning-plan:${validation.contractId}`,
+      workflowSource: "foreign-trade-ops",
+      workflowNextStep: `人工复核清洗计划：${validation.contractTitle}`,
+      workflowTriggerType: "manual",
+    });
+    showToast("已生成清洗计划任务", "ok");
+  };
+
   const copyText = (text: string, successMessage = "已复制到剪贴板") => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
       showToast("复制失败（浏览器权限）", "error");
@@ -480,6 +504,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
               artifactHealthById={artifactHealthById}
               onCopyText={copyText}
               onCreateArtifactTask={createArtifactTask}
+              onCreateCleaningPlanTask={createCleaningPlanTask}
             />
           ) : null}
           {activeTab === "data-contracts" ? (
@@ -1166,19 +1191,58 @@ function ArtifactHealthBadge({ health }: { health?: ForeignTradeArtifactHealth }
   );
 }
 
+function artifactFilePath(projectPath: string, relativePath: string) {
+  return `${projectPath.replace(/\/+$/, "")}/${relativePath.replace(/^\/+/, "")}`;
+}
+
 function Artifacts({
   artifactHealthById,
   onCopyText,
   onCreateArtifactTask,
+  onCreateCleaningPlanTask,
 }: {
   artifactHealthById: ArtifactHealthById;
   onCopyText: (text: string, successMessage?: string) => void;
   onCreateArtifactTask: (artifact: ArtifactType) => void;
+  onCreateCleaningPlanTask: (validation: DataContractValidationResult) => void;
 }) {
+  const [validationByFilePath, setValidationByFilePath] = useState<Record<string, DataContractValidationResult>>({});
+  const [validatingFilePath, setValidatingFilePath] = useState<string | null>(null);
+
+  const validateArtifactCsv = async (
+    contract: DataContract,
+    projectPath: string,
+    relativePath: string,
+  ) => {
+    const filePath = artifactFilePath(projectPath, relativePath);
+    setValidatingFilePath(filePath);
+    try {
+      const res = await fetch("/api/runtime/foreign-trade/data-contracts/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contractId: contract.id, filePath }),
+      });
+      if (!res.ok) return;
+      const payload = (await res.json()) as {
+        ok?: boolean;
+        result?: DataContractValidationResult;
+      };
+      if (!payload.ok || !payload.result) return;
+      setValidationByFilePath((current) => ({
+        ...current,
+        [filePath]: payload.result as DataContractValidationResult,
+      }));
+    } finally {
+      setValidatingFilePath(null);
+    }
+  };
+
   return (
     <section className="grid gap-4 md:grid-cols-2">
       {artifactTypes.map((artifact) => {
         const health = artifactHealthById[artifact.id];
+        const contracts = getArtifactDataContracts(artifact.id);
+        const contract = contracts[0];
         return (
           <article key={artifact.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1211,15 +1275,71 @@ function Artifacts({
             </div>
             <p className="mt-3 break-all font-mono text-xs text-slate-400">{artifact.expectedPathPattern}</p>
             <p className="mt-3 text-sm leading-6 text-slate-300">{artifact.reuseAction}</p>
+            {contracts.length ? (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {contracts.map((contract) => (
+                  <span
+                    key={contract.id}
+                    className="rounded-md border border-cyan-300/30 bg-cyan-300/10 px-2 py-1 text-[11px] text-cyan-100"
+                  >
+                    {contract.title}
+                  </span>
+                ))}
+              </div>
+            ) : null}
             {health?.recentFiles.length ? (
               <div className="mt-3 rounded-md border border-white/10 bg-slate-950/50 p-3">
                 <div className="text-xs text-slate-400">最近产物</div>
-                <ul className="mt-2 space-y-1 font-mono text-xs text-slate-300">
-                  {health.recentFiles.map((file) => (
-                    <li key={file.relativePath} className="break-all">
-                      {file.relativePath}
-                    </li>
-                  ))}
+                <ul className="mt-2 space-y-2 text-xs text-slate-300">
+                  {health.recentFiles.map((file) => {
+                    const filePath = artifactFilePath(health.projectPath, file.relativePath);
+                    const validation = validationByFilePath[filePath];
+                    const hasCleaningProblems = Boolean(
+                      validation?.missingRequiredFields.length || validation?.extraHeaders.length,
+                    );
+                    return (
+                      <li key={file.relativePath} className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="min-w-0 break-all font-mono">{file.relativePath}</span>
+                        {contract ? (
+                          <button
+                            type="button"
+                            onClick={() => void validateArtifactCsv(contract, health.projectPath, file.relativePath)}
+                            disabled={validatingFilePath === filePath}
+                            aria-label={`检查此产物字段：${file.relativePath}`}
+                            className="inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-2 text-xs text-cyan-100 transition hover:bg-cyan-300/15 disabled:cursor-wait disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
+                          >
+                            <FileText className="h-4 w-4" />
+                            {validatingFilePath === filePath ? "检查中" : "检查此产物字段"}
+                          </button>
+                        ) : null}
+                        {validation ? (
+                          <div className="w-full rounded-md border border-white/10 bg-white/[0.03] p-3 font-sans text-sm">
+                            <div className={validation.status === "valid" ? "text-emerald-100" : "text-amber-100"}>
+                              {validation.message}
+                            </div>
+                            {validation.extraHeaders.length ? (
+                              <div className="mt-2 text-slate-300">
+                                额外字段：{validation.extraHeaders.join(", ")}
+                              </div>
+                            ) : null}
+                            <div className="mt-2 text-xs text-slate-500">
+                              只检查 CSV 第一行表头，不读取数据行内容。
+                            </div>
+                            {hasCleaningProblems ? (
+                              <button
+                                type="button"
+                                onClick={() => onCreateCleaningPlanTask(validation)}
+                                className="mt-3 inline-flex h-8 items-center gap-2 rounded-md border border-amber-300/30 bg-amber-300/10 px-2 text-xs text-amber-100 transition hover:bg-amber-300/15"
+                              >
+                                <FileText className="h-4 w-4" />
+                                生成清洗计划
+                              </button>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             ) : null}
