@@ -19,6 +19,19 @@ type ValidationRecordTombstone = {
 const serverRecords = new Map<string, ForeignTradeValidationRecord>();
 const serverTombstones = new Map<string, ValidationRecordTombstone>();
 const deleteFailures = new Map<string, number>();
+const offlineDeleteIds = new Set<string>();
+const DELETION_BARRIERS_KEY =
+  "openclaw.foreign-trade-validation-record-pending-deletions.v1";
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
 
 function jsonResponse(data: unknown) {
   return new Response(JSON.stringify(data), {
@@ -48,6 +61,7 @@ function createFetchMock() {
 
     if (init?.method === "DELETE") {
       const recordId = decodeURIComponent(requestUrl(input).split("/").at(-1) ?? "");
+      if (offlineDeleteIds.has(recordId)) throw new Error("offline");
       const failuresRemaining = deleteFailures.get(recordId) ?? 0;
       if (failuresRemaining > 0) {
         deleteFailures.set(recordId, failuresRemaining - 1);
@@ -107,11 +121,13 @@ describe("foreign trade validation records", () => {
     serverRecords.clear();
     serverTombstones.clear();
     deleteFailures.clear();
+    offlineDeleteIds.clear();
     vi.stubGlobal("fetch", createFetchMock());
   });
 
   afterEach(async () => {
     deleteFailures.clear();
+    offlineDeleteIds.clear();
     await vi.runOnlyPendingTimersAsync();
     await flushAsyncWork();
     vi.clearAllTimers();
@@ -296,5 +312,108 @@ describe("foreign trade validation records", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("GET");
     expect(reloadedRecords.getForeignTradeValidationRecords()).toEqual([]);
+  });
+
+  it("keeps a confirmed deletion barrier when an older POST response arrives late", async () => {
+    const postResponse = deferred<Response>();
+    const fallbackFetch = createFetchMock();
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") return postResponse.promise;
+      return fallbackFetch(input, init);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    const [record] = getForeignTradeValidationRecords();
+
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+    serverRecords.set(recordId, record);
+    postResponse.resolve(
+      jsonResponse({
+        ok: true,
+        data: { validationRecord: record, tombstone: null },
+      }),
+    );
+    await flushAsyncWork();
+
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+    fetchMock.mockClear();
+    vi.resetModules();
+    const reloadedRecords = await import("@/lib/foreign-trade-validation-records");
+    await reloadedRecords.hydrateForeignTradeValidationRecords(true);
+
+    expect(reloadedRecords.getForeignTradeValidationRecords()).toEqual([]);
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE"),
+    ).toHaveLength(0);
+  });
+
+  it("actively retries each unconfirmed deletion only once per hydration", async () => {
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    await flushAsyncWork();
+    offlineDeleteIds.add(recordId);
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
+
+    await hydrateForeignTradeValidationRecords(true);
+
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE"),
+    ).toHaveLength(1);
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+  });
+
+  it("does not confirm a newer deletion intent with an older server tombstone", async () => {
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    const [record] = getForeignTradeValidationRecords();
+    await flushAsyncWork();
+    offlineDeleteIds.add(recordId);
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+    serverTombstones.set(recordId, {
+      id: recordId,
+      updatedAt: record.updatedAt - 1,
+      deletedAt: record.updatedAt - 1,
+    });
+    await hydrateForeignTradeValidationRecords(true);
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
+    vi.resetModules();
+    const reloadedRecords = await import("@/lib/foreign-trade-validation-records");
+
+    await reloadedRecords.hydrateForeignTradeValidationRecords(true);
+
+    expect(
+      fetchMock.mock.calls.filter(([, init]) => init?.method === "DELETE"),
+    ).toHaveLength(1);
+    expect(reloadedRecords.getForeignTradeValidationRecords()).toEqual([]);
+  });
+
+  it("caps confirmed deletion barriers at 400 entries", async () => {
+    for (let index = 0; index < 401; index += 1) {
+      const recordId = recordForeignTradeValidationResult({
+        result: result(index, `/tmp/${index}.csv`),
+        source: "data-contract",
+      });
+      removeForeignTradeValidationRecord(recordId);
+      await flushAsyncWork();
+    }
+
+    const barriers = JSON.parse(
+      window.localStorage.getItem(DELETION_BARRIERS_KEY) ?? "[]",
+    ) as unknown[];
+    expect(barriers).toHaveLength(400);
+    expect(getForeignTradeValidationRecords()).toEqual([]);
   });
 });
