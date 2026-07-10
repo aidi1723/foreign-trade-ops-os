@@ -13,6 +13,7 @@ import {
   MapPinned,
   PlaySquare,
   Radio,
+  Trash2,
 } from "lucide-react";
 
 import type { AppWindowProps } from "@/apps/types";
@@ -23,8 +24,19 @@ import {
   buildForeignTradeCleaningPlan,
   getArtifactDataContracts,
 } from "@/lib/foreign-trade-artifact-contracts";
-import type { DataContractValidationResult } from "@/lib/foreign-trade-data-contract-validation";
-import { recordForeignTradeValidationResult } from "@/lib/foreign-trade-validation-records";
+import type {
+  DataContractValidationResult,
+  DataContractValidationStatus,
+} from "@/lib/foreign-trade-data-contract-validation";
+import {
+  clearForeignTradeValidationRecords,
+  getForeignTradeValidationRecords,
+  hydrateForeignTradeValidationRecords,
+  recordForeignTradeValidationResult,
+  removeForeignTradeValidationRecord,
+  subscribeForeignTradeValidationRecords,
+  type ForeignTradeValidationRecord,
+} from "@/lib/foreign-trade-validation-records";
 import type { ForeignTradeArtifactHealth } from "@/lib/server/foreign-trade-artifact-health";
 import type { ForeignTradeProjectHealth } from "@/lib/server/foreign-trade-project-health";
 import {
@@ -164,6 +176,9 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   const [projectHealthById, setProjectHealthById] = useState<ProjectHealthById>({});
   const [artifactHealthById, setArtifactHealthById] = useState<ArtifactHealthById>({});
   const [tasks, setTasks] = useState<TaskRecord[]>(() => getTasks());
+  const [validationRecords, setValidationRecords] = useState<
+    ForeignTradeValidationRecord[]
+  >(() => getForeignTradeValidationRecords());
   const { toast, showToast } = useTimedToast(2000);
   const summary = useMemo(
     () => ({
@@ -264,6 +279,14 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     sync();
     void hydrateTasksFromServer().then(sync);
     return subscribeTasks(sync);
+  }, [props.state]);
+
+  useEffect(() => {
+    if (props.state !== "open" && props.state !== "opening") return;
+    const sync = () => setValidationRecords(getForeignTradeValidationRecords());
+    sync();
+    void hydrateForeignTradeValidationRecords().then(sync);
+    return subscribeForeignTradeValidationRecords(sync);
   }, [props.state]);
 
   const startSelectedWorkflow = () => {
@@ -512,6 +535,10 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
             <DataContracts
               onCopyText={copyText}
               onCreateDataContractTask={createDataContractTask}
+              validationRecords={validationRecords}
+              onRemoveValidationRecord={removeForeignTradeValidationRecord}
+              onClearValidationRecords={clearForeignTradeValidationRecords}
+              onCreateCleaningPlanTask={createCleaningPlanTask}
             />
           ) : null}
         </main>
@@ -1427,9 +1454,17 @@ function Artifacts({
 function DataContracts({
   onCopyText,
   onCreateDataContractTask,
+  validationRecords,
+  onRemoveValidationRecord,
+  onClearValidationRecords,
+  onCreateCleaningPlanTask,
 }: {
   onCopyText: (text: string, successMessage?: string) => void;
   onCreateDataContractTask: (contract: DataContract) => void;
+  validationRecords: ForeignTradeValidationRecord[];
+  onRemoveValidationRecord: (recordId: string) => void;
+  onClearValidationRecords: () => void;
+  onCreateCleaningPlanTask: (validation: DataContractValidationResult) => void;
 }) {
   const [csvPathByContractId, setCsvPathByContractId] = useState<Record<string, string>>({});
   const [validationByContractId, setValidationByContractId] = useState<Record<string, DataContractValidationResult>>({});
@@ -1483,7 +1518,13 @@ function DataContracts({
   };
 
   return (
-    <section className="grid gap-4">
+    <section aria-label="数据合同列表" className="grid gap-4">
+      <ValidationHistory
+        records={validationRecords}
+        onRemove={onRemoveValidationRecord}
+        onClear={onClearValidationRecords}
+        onCreateCleaningPlanTask={onCreateCleaningPlanTask}
+      />
       {dataContracts.map((contract) => {
         const validation = validationByContractId[contract.id];
         const validationError = validationErrorByContractId[contract.id];
@@ -1600,6 +1641,227 @@ function DataContracts({
           </article>
         );
       })}
+    </section>
+  );
+}
+
+const validationStatusMeta: Record<
+  DataContractValidationStatus,
+  { label: string; className: string }
+> = {
+  valid: {
+    label: "通过",
+    className: "border-emerald-400/40 bg-emerald-400/10 text-emerald-100",
+  },
+  warning: {
+    label: "警告",
+    className: "border-amber-400/40 bg-amber-400/10 text-amber-100",
+  },
+  invalid: {
+    label: "缺少必填字段",
+    className: "border-rose-400/40 bg-rose-400/10 text-rose-100",
+  },
+  "missing-file": {
+    label: "文件不存在",
+    className: "border-rose-400/40 bg-rose-400/10 text-rose-100",
+  },
+  "blocked-path": {
+    label: "路径受限",
+    className: "border-rose-400/40 bg-rose-400/10 text-rose-100",
+  },
+  "unsupported-file-type": {
+    label: "格式不支持",
+    className: "border-rose-400/40 bg-rose-400/10 text-rose-100",
+  },
+  "unknown-contract": {
+    label: "未知合同",
+    className: "border-rose-400/40 bg-rose-400/10 text-rose-100",
+  },
+};
+
+const validationStatuses = Object.keys(
+  validationStatusMeta,
+) as DataContractValidationStatus[];
+
+function ValidationHistory({
+  records,
+  onRemove,
+  onClear,
+  onCreateCleaningPlanTask,
+}: {
+  records: ForeignTradeValidationRecord[];
+  onRemove: (recordId: string) => void;
+  onClear: () => void;
+  onCreateCleaningPlanTask: (validation: DataContractValidationResult) => void;
+}) {
+  const [contractFilter, setContractFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | ForeignTradeValidationRecord["status"]
+  >("all");
+  const contractOptions = useMemo(() => {
+    const contracts = new Map<string, string>();
+    records.forEach((record) => {
+      if (!contracts.has(record.contractId)) {
+        contracts.set(record.contractId, record.contractTitle || record.contractId);
+      }
+    });
+    return Array.from(contracts, ([id, title]) => ({ id, title }));
+  }, [records]);
+  const filteredRecords = useMemo(
+    () =>
+      records.filter(
+        (record) =>
+          (contractFilter === "all" || record.contractId === contractFilter) &&
+          (statusFilter === "all" || record.status === statusFilter),
+      ),
+    [contractFilter, records, statusFilter],
+  );
+
+  const clearHistory = () => {
+    if (
+      window.confirm(
+        "只清空校验历史，不会删除或修改任何 CSV 文件。确认继续？",
+      )
+    ) {
+      onClear();
+    }
+  };
+
+  return (
+    <section className="w-full rounded-lg border border-white/10 bg-white/[0.04] p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-baseline gap-3">
+          <h3 className="text-base font-semibold text-white">校验历史</h3>
+          <span className="text-xs text-slate-400">{records.length} 条记录</span>
+        </div>
+        <div className="flex max-w-full flex-wrap items-end gap-2">
+          <label className="min-w-[150px] text-xs text-slate-400">
+            合同筛选
+            <select
+              value={contractFilter}
+              onChange={(event) => setContractFilter(event.target.value)}
+              className="mt-1 h-9 w-full rounded-md border border-white/10 bg-slate-950 px-2 text-sm text-slate-100 outline-none transition focus:border-cyan-300 focus-visible:ring-2 focus-visible:ring-cyan-300/40"
+            >
+              <option value="all">全部合同</option>
+              {contractOptions.map((contract) => (
+                <option key={contract.id} value={contract.id}>
+                  {contract.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="min-w-[150px] text-xs text-slate-400">
+            状态筛选
+            <select
+              value={statusFilter}
+              onChange={(event) =>
+                setStatusFilter(
+                  event.target.value as "all" | ForeignTradeValidationRecord["status"],
+                )
+              }
+              className="mt-1 h-9 w-full rounded-md border border-white/10 bg-slate-950 px-2 text-sm text-slate-100 outline-none transition focus:border-cyan-300 focus-visible:ring-2 focus-visible:ring-cyan-300/40"
+            >
+              <option value="all">全部状态</option>
+              {validationStatuses.map((status) => (
+                <option key={status} value={status}>
+                  {validationStatusMeta[status].label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            onClick={clearHistory}
+            disabled={records.length === 0}
+            aria-label="清空全部校验记录"
+            className="inline-flex h-9 max-w-full items-center gap-2 rounded-md border border-rose-400/30 bg-rose-400/10 px-3 text-sm text-rose-100 transition hover:bg-rose-400/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
+          >
+            <Trash2 className="h-4 w-4 shrink-0" />
+            <span>清空全部</span>
+          </button>
+        </div>
+      </div>
+
+      {records.length === 0 ? (
+        <p className="mt-4 border-t border-white/10 py-6 text-center text-sm text-slate-400">
+          还没有字段校验记录
+        </p>
+      ) : filteredRecords.length === 0 ? (
+        <p className="mt-4 border-t border-white/10 py-6 text-center text-sm text-slate-400">
+          当前筛选条件下没有记录
+        </p>
+      ) : (
+        <div className="mt-4 divide-y divide-white/10 border-t border-white/10">
+          {filteredRecords.map((record) => {
+            const hasCleaningProblems =
+              record.missingRequiredFields.length > 0 || record.extraHeaders.length > 0;
+            return (
+              <article
+                key={record.id}
+                className="grid gap-3 py-4 md:grid-cols-[auto_minmax(0,1fr)_auto] md:items-start"
+              >
+                <span
+                  className={`inline-flex w-fit rounded-md border px-2 py-1 text-xs font-medium ${validationStatusMeta[record.status].className}`}
+                >
+                  {validationStatusMeta[record.status].label}
+                </span>
+                <div className="min-w-0 space-y-2">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <h4 className="text-sm font-semibold text-white">
+                      {record.contractTitle || record.contractId}
+                    </h4>
+                    <span className="text-xs text-slate-400">
+                      {record.source === "artifact" ? "产物入口" : "数据合同入口"}
+                    </span>
+                    <time
+                      dateTime={new Date(record.checkedAt).toISOString()}
+                      className="text-xs text-slate-500"
+                    >
+                      {new Date(record.checkedAt).toLocaleString("zh-CN", { hour12: false })}
+                    </time>
+                  </div>
+                  <div className="break-all font-mono text-xs text-cyan-100">
+                    {record.filePath}
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-300">
+                    <span>
+                      缺少必填字段：
+                      {record.missingRequiredFields.length
+                        ? record.missingRequiredFields.join(", ")
+                        : "无"}
+                    </span>
+                    <span>
+                      额外字段：{record.extraHeaders.length ? record.extraHeaders.join(", ") : "无"}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex max-w-full flex-wrap items-center gap-2 md:justify-end">
+                  {hasCleaningProblems ? (
+                    <button
+                      type="button"
+                      onClick={() => onCreateCleaningPlanTask(record)}
+                      aria-label={`为 ${record.id} 生成清洗计划`}
+                      className="inline-flex min-h-9 max-w-full items-center gap-2 rounded-md border border-amber-300/30 bg-amber-300/10 px-3 py-2 text-sm text-amber-100 transition hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
+                    >
+                      <FileText className="h-4 w-4 shrink-0" />
+                      <span>生成清洗计划</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => onRemove(record.id)}
+                    title="删除校验记录"
+                    aria-label={`删除校验记录：${record.id}`}
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-rose-400/30 bg-rose-400/10 text-rose-100 transition hover:bg-rose-400/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }

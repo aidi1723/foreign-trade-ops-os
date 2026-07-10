@@ -2,19 +2,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ForeignTradeOpsConsoleAppWindow } from "@/components/apps/ForeignTradeOpsConsoleAppWindow";
+import { buildForeignTradeCleaningPlan } from "@/lib/foreign-trade-artifact-contracts";
 import type {
   DataContractValidationResult,
   DataContractValidationStatus,
 } from "@/lib/foreign-trade-data-contract-validation";
+import type { ForeignTradeValidationRecord } from "@/lib/foreign-trade-validation-records";
+import type { TaskRecord } from "@/lib/tasks";
 
 const workflowRunMocks = vi.hoisted(() => ({
   startWorkflowRun: vi.fn(),
   createTask: vi.fn(),
-  getTasks: vi.fn(() => []),
+  getTasks: vi.fn<() => TaskRecord[]>(() => []),
 }));
 
 const validationRecordMocks = vi.hoisted(() => ({
+  records: [] as ForeignTradeValidationRecord[],
+  getForeignTradeValidationRecords: vi.fn(),
+  hydrateForeignTradeValidationRecords: vi.fn(),
+  subscribeForeignTradeValidationRecords: vi.fn(),
+  unsubscribeForeignTradeValidationRecords: vi.fn(),
   recordForeignTradeValidationResult: vi.fn(),
+  removeForeignTradeValidationRecord: vi.fn(),
+  clearForeignTradeValidationRecords: vi.fn(),
 }));
 
 vi.mock("@/components/windows/AppWindowShell", () => ({
@@ -50,8 +60,18 @@ vi.mock("@/lib/tasks", () => ({
 }));
 
 vi.mock("@/lib/foreign-trade-validation-records", () => ({
+  getForeignTradeValidationRecords:
+    validationRecordMocks.getForeignTradeValidationRecords,
+  hydrateForeignTradeValidationRecords:
+    validationRecordMocks.hydrateForeignTradeValidationRecords,
+  subscribeForeignTradeValidationRecords:
+    validationRecordMocks.subscribeForeignTradeValidationRecords,
   recordForeignTradeValidationResult:
     validationRecordMocks.recordForeignTradeValidationResult,
+  removeForeignTradeValidationRecord:
+    validationRecordMocks.removeForeignTradeValidationRecord,
+  clearForeignTradeValidationRecords:
+    validationRecordMocks.clearForeignTradeValidationRecords,
 }));
 
 function buildValidationResult(
@@ -72,6 +92,20 @@ function buildValidationResult(
     rowContentInspected: false,
     message: "字段合同通过",
     checkedAt: 1,
+    ...overrides,
+  };
+}
+
+function buildValidationRecord(
+  overrides: Partial<ForeignTradeValidationRecord> = {},
+): ForeignTradeValidationRecord {
+  return {
+    ...buildValidationResult(),
+    id: "validation-1",
+    source: "artifact",
+    artifactId: "cleaned-lead-table",
+    createdAt: 1,
+    updatedAt: 1,
     ...overrides,
   };
 }
@@ -196,7 +230,26 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
   beforeEach(() => {
     workflowRunMocks.getTasks.mockReturnValue([]);
+    validationRecordMocks.records = [];
+    validationRecordMocks.getForeignTradeValidationRecords.mockReset();
+    validationRecordMocks.getForeignTradeValidationRecords.mockImplementation(
+      () => validationRecordMocks.records,
+    );
+    validationRecordMocks.hydrateForeignTradeValidationRecords.mockReset();
+    validationRecordMocks.hydrateForeignTradeValidationRecords.mockImplementation(() => ({
+      then: (resolve: () => void) => {
+        resolve();
+        return Promise.resolve([]);
+      },
+    }));
+    validationRecordMocks.unsubscribeForeignTradeValidationRecords.mockReset();
+    validationRecordMocks.subscribeForeignTradeValidationRecords.mockReset();
+    validationRecordMocks.subscribeForeignTradeValidationRecords.mockReturnValue(
+      validationRecordMocks.unsubscribeForeignTradeValidationRecords,
+    );
     validationRecordMocks.recordForeignTradeValidationResult.mockReset();
+    validationRecordMocks.removeForeignTradeValidationRecord.mockReset();
+    validationRecordMocks.clearForeignTradeValidationRecords.mockReset();
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({ ok: false, json: async () => ({ ok: false }) })),
@@ -205,6 +258,333 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("hydrates and subscribes to validation history while the window is open", async () => {
+    const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+
+    await waitFor(() => {
+      expect(validationRecordMocks.hydrateForeignTradeValidationRecords).toHaveBeenCalledTimes(1);
+      expect(validationRecordMocks.subscribeForeignTradeValidationRecords).toHaveBeenCalledTimes(1);
+    });
+
+    view.unmount();
+    expect(validationRecordMocks.unsubscribeForeignTradeValidationRecords).toHaveBeenCalledTimes(1);
+  });
+
+  it("hydrates and subscribes while opening, but not while closed", () => {
+    const openingView = render(
+      <ForeignTradeOpsConsoleAppWindow {...props} state="opening" />,
+    );
+
+    expect(validationRecordMocks.hydrateForeignTradeValidationRecords).toHaveBeenCalledTimes(1);
+    expect(validationRecordMocks.subscribeForeignTradeValidationRecords).toHaveBeenCalledTimes(1);
+    openingView.unmount();
+    expect(validationRecordMocks.unsubscribeForeignTradeValidationRecords).toHaveBeenCalledTimes(1);
+
+    validationRecordMocks.hydrateForeignTradeValidationRecords.mockClear();
+    validationRecordMocks.subscribeForeignTradeValidationRecords.mockClear();
+    render(<ForeignTradeOpsConsoleAppWindow {...props} state={"closed" as never} />);
+
+    expect(validationRecordMocks.hydrateForeignTradeValidationRecords).not.toHaveBeenCalled();
+    expect(validationRecordMocks.subscribeForeignTradeValidationRecords).not.toHaveBeenCalled();
+  });
+
+  it("syncs validation history again after hydration resolves", async () => {
+    const hydration = createDeferred<ForeignTradeValidationRecord[]>();
+    validationRecordMocks.hydrateForeignTradeValidationRecords.mockReturnValue(
+      hydration.promise,
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    expect(validationRecordMocks.getForeignTradeValidationRecords).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      hydration.resolve([]);
+      await hydration.promise;
+    });
+
+    expect(validationRecordMocks.getForeignTradeValidationRecords).toHaveBeenCalledTimes(3);
+  });
+
+  it("renders validation history count, source, status, and file path", () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ filePath: "/tmp/foreign trade/leads.csv" }),
+    ];
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+
+    const history = screen.getByRole("heading", { name: "校验历史" }).closest("section");
+    expect(history).not.toBeNull();
+    const historyView = within(history as HTMLElement);
+    expect(historyView.getByText("1 条记录")).toBeInTheDocument();
+    expect(historyView.getByText("产物入口")).toBeInTheDocument();
+    const row = historyView
+      .getByRole("button", { name: "删除校验记录：validation-1" })
+      .closest("article");
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("通过")).toBeInTheDocument();
+    expect(historyView.getByText("/tmp/foreign trade/leads.csv")).toHaveClass("break-all", "font-mono");
+  });
+
+  it("refreshes validation history from the record module subscription event", () => {
+    let syncHistory: (() => void) | undefined;
+    validationRecordMocks.subscribeForeignTradeValidationRecords.mockImplementation(
+      (listener: () => void) => {
+        syncHistory = listener;
+        return validationRecordMocks.unsubscribeForeignTradeValidationRecords;
+      },
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    expect(screen.getByText("还没有字段校验记录")).toBeInTheDocument();
+
+    validationRecordMocks.records = [
+      buildValidationRecord({
+        id: "event-record",
+        source: "data-contract",
+        filePath: "/tmp/event.csv",
+      }),
+    ];
+    act(() => syncHistory?.());
+
+    expect(screen.getByText("/tmp/event.csv")).toBeInTheDocument();
+    expect(screen.getByText("数据合同入口")).toBeInTheDocument();
+    expect(workflowRunMocks.createTask).not.toHaveBeenCalled();
+  });
+
+  it("filters validation history by contract and status together", () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "lead-warning", status: "warning" }),
+      buildValidationRecord({
+        id: "cleaned-warning",
+        status: "warning",
+        contractId: "cleaned-lead",
+        contractTitle: "Cleaned Lead 清洗后线索",
+      }),
+      buildValidationRecord({ id: "lead-valid", status: "valid" }),
+    ];
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.change(screen.getByLabelText("合同筛选"), {
+      target: { value: "lead" },
+    });
+    fireEvent.change(screen.getByLabelText("状态筛选"), {
+      target: { value: "warning" },
+    });
+
+    expect(
+      screen.getByRole("button", { name: "删除校验记录：lead-warning" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "删除校验记录：cleaned-warning" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "删除校验记录：lead-valid" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("distinguishes an empty history from an empty filtered result", () => {
+    const emptyView = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    expect(screen.getByText("还没有字段校验记录")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "清空全部校验记录" })).toBeDisabled();
+    emptyView.unmount();
+
+    validationRecordMocks.records = [buildValidationRecord()];
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.change(screen.getByLabelText("状态筛选"), {
+      target: { value: "blocked-path" },
+    });
+
+    expect(screen.getByText("当前筛选条件下没有记录")).toBeInTheDocument();
+    expect(screen.queryByText("还没有字段校验记录")).not.toBeInTheDocument();
+  });
+
+  it("shows all seven validation statuses with semantic labels and colors", () => {
+    const statusCases: Array<
+      [DataContractValidationStatus, string, string]
+    > = [
+      ["valid", "通过", "border-emerald-400/40"],
+      ["warning", "警告", "border-amber-400/40"],
+      ["invalid", "缺少必填字段", "border-rose-400/40"],
+      ["missing-file", "文件不存在", "border-rose-400/40"],
+      ["blocked-path", "路径受限", "border-rose-400/40"],
+      ["unsupported-file-type", "格式不支持", "border-rose-400/40"],
+      ["unknown-contract", "未知合同", "border-rose-400/40"],
+    ];
+    validationRecordMocks.records = statusCases.map(([status], index) =>
+      buildValidationRecord({ id: `status-${status}`, status, checkedAt: index + 1 }),
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+
+    for (const [status, label, className] of statusCases) {
+      const row = screen
+        .getByRole("button", { name: `删除校验记录：status-${status}` })
+        .closest("article");
+      expect(row).not.toBeNull();
+      expect(within(row as HTMLElement).getByText(label)).toHaveClass(className);
+    }
+    expect(
+      screen
+        .getByRole("button", { name: "删除校验记录：status-valid" })
+        .closest("article"),
+    ).toHaveClass("md:grid-cols-[auto_minmax(0,1fr)_auto]");
+  });
+
+  it("deduplicates contract filters and shows fallback titles and field summaries", () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({
+        id: "fallback-one",
+        contractId: "fallback-contract",
+        contractTitle: "",
+        missingRequiredFields: ["lead_id"],
+        extraHeaders: ["legacy_id"],
+        checkedAt: 1_000,
+      }),
+      buildValidationRecord({
+        id: "fallback-two",
+        contractId: "fallback-contract",
+        contractTitle: "Duplicate title",
+        checkedAt: 2_000,
+      }),
+    ];
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+
+    const contractFilter = screen.getByLabelText("合同筛选");
+    expect(within(contractFilter).getAllByRole("option")).toHaveLength(2);
+    expect(within(contractFilter).getByRole("option", { name: "fallback-contract" })).toBeInTheDocument();
+    const row = screen
+      .getByRole("button", { name: "删除校验记录：fallback-one" })
+      .closest("article");
+    expect(row).not.toBeNull();
+    const rowView = within(row as HTMLElement);
+    expect(rowView.getByRole("heading", { name: "fallback-contract" })).toBeInTheDocument();
+    expect(rowView.getByText("缺少必填字段：lead_id")).toBeInTheDocument();
+    expect(rowView.getByText("额外字段：legacy_id")).toBeInTheDocument();
+    expect(row?.querySelector("time")).toHaveAttribute(
+      "datetime",
+      new Date(1_000).toISOString(),
+    );
+  });
+
+  it("removes only the selected validation history record", () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "remove-this" }),
+      buildValidationRecord({ id: "keep-this", filePath: "/tmp/keep.csv" }),
+    ];
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const removeButton = screen.getByRole("button", {
+      name: "删除校验记录：remove-this",
+    });
+    expect(removeButton).toHaveAttribute("title", "删除校验记录");
+    fireEvent.click(removeButton);
+
+    expect(validationRecordMocks.removeForeignTradeValidationRecord).toHaveBeenCalledTimes(1);
+    expect(validationRecordMocks.removeForeignTradeValidationRecord).toHaveBeenCalledWith(
+      "remove-this",
+    );
+    expect(validationRecordMocks.clearForeignTradeValidationRecords).not.toHaveBeenCalled();
+    expect(workflowRunMocks.createTask).not.toHaveBeenCalled();
+  });
+
+  it("requires exact confirmation before clearing validation history", () => {
+    validationRecordMocks.records = [buildValidationRecord()];
+    const confirm = vi
+      .fn()
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    vi.stubGlobal("confirm", confirm);
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const clearButton = screen.getByRole("button", {
+      name: "清空全部校验记录",
+    });
+
+    fireEvent.click(clearButton);
+    expect(confirm).toHaveBeenLastCalledWith(
+      "只清空校验历史，不会删除或修改任何 CSV 文件。确认继续？",
+    );
+    expect(validationRecordMocks.clearForeignTradeValidationRecords).not.toHaveBeenCalled();
+
+    fireEvent.click(clearButton);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(validationRecordMocks.clearForeignTradeValidationRecords).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates non-destructive cleaning plans only for records with field problems", () => {
+    workflowRunMocks.createTask.mockClear();
+    const missingRecord = buildValidationRecord({
+      id: "missing-record",
+      status: "invalid",
+      filePath: "/tmp/missing.csv",
+      missingRequiredFields: ["country"],
+    });
+    const extraRecord = buildValidationRecord({
+      id: "extra-record",
+      status: "warning",
+      filePath: "/tmp/extra.csv",
+      extraHeaders: ["legacy_owner"],
+    });
+    validationRecordMocks.records = [
+      missingRecord,
+      extraRecord,
+      buildValidationRecord({ id: "clean-record", status: "valid" }),
+    ];
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+
+    expect(
+      screen.queryByRole("button", { name: "为 clean-record 生成清洗计划" }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "为 missing-record 生成清洗计划" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "为 extra-record 生成清洗计划" }),
+    );
+
+    expect(workflowRunMocks.createTask).toHaveBeenCalledTimes(2);
+    expect(workflowRunMocks.createTask).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        name: "外贸清洗计划：Lead 客户线索",
+        detail: buildForeignTradeCleaningPlan({
+          contractTitle: missingRecord.contractTitle,
+          filePath: missingRecord.filePath,
+          headers: missingRecord.headers,
+          missingRequiredFields: missingRecord.missingRequiredFields,
+          extraHeaders: missingRecord.extraHeaders,
+        }),
+        workflowScenarioId: "foreign-trade:cleaning-plan",
+        workflowStageId: "cleaning-plan:lead",
+        workflowSource: "foreign-trade-ops",
+        workflowNextStep: "人工复核清洗计划：Lead 客户线索",
+        workflowTriggerType: "manual",
+      }),
+    );
+    expect(workflowRunMocks.createTask.mock.calls[0]?.[0]?.detail).toContain(
+      "不得覆盖源文件，不得发送邮件，不得上传平台，不得删除客户数据。",
+    );
+    expect(validationRecordMocks.removeForeignTradeValidationRecord).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("button", { name: "删除校验记录：missing-record" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "删除校验记录：extra-record" }),
+    ).toBeInTheDocument();
   });
 
   it("shows the required cockpit sections on the first screen", () => {
