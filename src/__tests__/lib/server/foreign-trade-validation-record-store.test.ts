@@ -196,6 +196,40 @@ describe("foreign trade validation record store", () => {
     });
   });
 
+  it("does not report success when capacity trimming drops the upsert candidate", async () => {
+    jsonStore.value = Array.from({ length: 200 }, (_, index) =>
+      record(index, {
+        checkedAt: 1_000 + index,
+        createdAt: 1_000 + index,
+        updatedAt: 1_000 + index,
+      }),
+    );
+
+    await expect(
+      upsertForeignTradeValidationRecordInStore(
+        record(999, {
+          id: "record-evicted",
+          checkedAt: -1,
+          createdAt: -1,
+          updatedAt: 10_000,
+        }),
+      ),
+    ).resolves.toEqual({
+      validationRecord: null,
+      tombstone: null,
+      accepted: false,
+    });
+    expect(
+      jsonStore.value.some(
+        (item) =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          (item as { id?: unknown }).id === "record-evicted",
+      ),
+    ).toBe(false);
+    expect(jsonStore.value).toHaveLength(200);
+  });
+
   it("lets a same-version tombstone win over a live record and an upsert", async () => {
     jsonStore.value = [
       record(1, { updatedAt: 20 }),
@@ -230,6 +264,69 @@ describe("foreign trade validation record store", () => {
     await expect(listForeignTradeValidationRecordStoreSnapshot()).resolves.toEqual({
       validationRecords: [],
       tombstones: [{ id: "record-1", updatedAt: 100, deletedAt: 100 }],
+    });
+  });
+
+  it("keeps deletion versions monotonic when the client timestamp is ahead", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(100);
+    await upsertForeignTradeValidationRecordInStore(
+      record(1, { checkedAt: 10_000, createdAt: 10_000, updatedAt: 10_000 }),
+    );
+
+    await expect(
+      removeForeignTradeValidationRecordFromStore("record-1", 10_000),
+    ).resolves.toMatchObject({
+      removed: true,
+      conflict: false,
+      tombstone: { id: "record-1", updatedAt: 10_000, deletedAt: 10_000 },
+    });
+    await expect(
+      upsertForeignTradeValidationRecordInStore(
+        record(1, { updatedAt: 10_000 }),
+      ),
+    ).resolves.toMatchObject({
+      accepted: false,
+      validationRecord: null,
+      tombstone: { id: "record-1", updatedAt: 10_000, deletedAt: 10_000 },
+    });
+    await expect(
+      upsertForeignTradeValidationRecordInStore(record(1, { updatedAt: 9_999 })),
+    ).resolves.toMatchObject({ accepted: false, validationRecord: null });
+  });
+
+  it("advances an older tombstone for a newer remove request and stays idempotent", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(100);
+    jsonStore.value = [{ id: "record-1", updatedAt: 200, deletedAt: 200 }];
+
+    await expect(
+      removeForeignTradeValidationRecordFromStore("record-1", 300),
+    ).resolves.toMatchObject({
+      removed: true,
+      conflict: false,
+      tombstone: { id: "record-1", updatedAt: 300, deletedAt: 300 },
+    });
+    await expect(
+      removeForeignTradeValidationRecordFromStore("record-1", 300),
+    ).resolves.toMatchObject({
+      removed: false,
+      conflict: false,
+      tombstone: { id: "record-1", updatedAt: 300, deletedAt: 300 },
+    });
+    await expect(
+      removeForeignTradeValidationRecordFromStore("record-1", 299),
+    ).resolves.toMatchObject({
+      removed: false,
+      conflict: true,
+      tombstone: { id: "record-1", updatedAt: 300, deletedAt: 300 },
+    });
+  });
+
+  it("normalizes a tombstone updatedAt so it never precedes deletedAt", async () => {
+    jsonStore.value = [{ id: "record-1", updatedAt: 100, deletedAt: 200 }];
+
+    await expect(listForeignTradeValidationRecordStoreSnapshot()).resolves.toEqual({
+      validationRecords: [],
+      tombstones: [{ id: "record-1", updatedAt: 200, deletedAt: 200 }],
     });
   });
 

@@ -123,7 +123,7 @@ function normalizeTombstone(
   if (!id || deletedAt === null) return null;
   return {
     id,
-    updatedAt: finiteNumber(item.updatedAt, deletedAt),
+    updatedAt: Math.max(finiteNumber(item.updatedAt, deletedAt), deletedAt),
     deletedAt,
   };
 }
@@ -241,9 +241,19 @@ export async function upsertForeignTradeValidationRecordInStore(input: unknown) 
       candidate,
       ...entries.filter((entry) => entry.id !== candidate.id),
     ]);
-    validationRecord =
-      liveRecords(next).find((entry) => entry.id === candidate.id) ?? candidate;
-    tombstone = null;
+    const storedEntry = next.find((entry) => entry.id === candidate.id) ?? null;
+    if (!storedEntry) {
+      validationRecord = null;
+      tombstone = null;
+      accepted = false;
+    } else if (isTombstone(storedEntry)) {
+      validationRecord = null;
+      tombstone = storedEntry;
+      accepted = false;
+    } else {
+      validationRecord = storedEntry;
+      tombstone = null;
+    }
     return next;
   });
   return { validationRecord, tombstone, accepted };
@@ -267,31 +277,42 @@ export async function removeForeignTradeValidationRecordFromStore(
   let conflict = false;
   let validationRecord: ForeignTradeValidationRecord | null = null;
   let tombstone: ForeignTradeValidationRecordTombstone | null = null;
+  const requestedVersion =
+    typeof updatedAt === "number" && Number.isFinite(updatedAt)
+      ? updatedAt
+      : null;
   await readModifyWrite<unknown[]>(FILE_NAME, [], (current) => {
     const entries = normalizeEntries(current);
     const existing = entries.find((entry) => entry.id === id) ?? null;
     if (existing && isTombstone(existing)) {
       tombstone = existing;
-      conflict =
-        typeof updatedAt === "number" &&
-        Number.isFinite(updatedAt) &&
-        existing.updatedAt > updatedAt;
-      return entries;
+      if (requestedVersion === null || requestedVersion <= existing.updatedAt) {
+        conflict =
+          requestedVersion !== null && existing.updatedAt > requestedVersion;
+        return entries;
+      }
     }
     if (existing && !isTombstone(existing)) {
       validationRecord = existing;
-      if (
-        typeof updatedAt === "number" &&
-        Number.isFinite(updatedAt) &&
-        existing.updatedAt > updatedAt
-      ) {
+      if (requestedVersion !== null && existing.updatedAt > requestedVersion) {
         conflict = true;
         return entries;
       }
     }
 
-    const deletedAt = Date.now();
-    tombstone = { id, updatedAt: deletedAt, deletedAt };
+    const deletionVersion = Math.max(
+      Date.now(),
+      requestedVersion ?? Number.NEGATIVE_INFINITY,
+      existing?.updatedAt ?? Number.NEGATIVE_INFINITY,
+      existing && isTombstone(existing)
+        ? existing.deletedAt
+        : Number.NEGATIVE_INFINITY,
+    );
+    tombstone = {
+      id,
+      updatedAt: deletionVersion,
+      deletedAt: deletionVersion,
+    };
     removed = true;
     return normalizeEntries([
       tombstone,
