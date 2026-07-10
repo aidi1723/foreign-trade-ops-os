@@ -54,6 +54,23 @@ describe("foreign trade workflow metadata", () => {
     expect(artifactIds.has("alibaba-publishing-plan")).toBe(true);
   });
 
+  it("links CSV artifacts to applicable data contracts", () => {
+    const csvArtifactIds = new Set([
+      "raw-lead-export",
+      "cleaned-lead-table",
+    ]);
+
+    for (const artifact of artifactTypes.filter((item) => csvArtifactIds.has(item.id))) {
+      expect(artifact.dataContractIds?.length).toBeGreaterThan(0);
+    }
+
+    const rawLead = artifactTypes.find((artifact) => artifact.id === "raw-lead-export");
+    const cleanedLead = artifactTypes.find((artifact) => artifact.id === "cleaned-lead-table");
+
+    expect(rawLead?.dataContractIds).toContain("lead");
+    expect(cleanedLead?.dataContractIds).toContain("cleaned-lead");
+  });
+
   it("defines data contracts for files passed between foreign trade stages", () => {
     const contractsById = new Map(dataContracts.map((contract) => [contract.id, contract]));
 

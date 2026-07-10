@@ -64,6 +64,7 @@ export type ArtifactType = {
   ownerModule: string;
   expectedPathPattern: string;
   reuseAction: string;
+  dataContractIds?: string[];
 };
 
 export type DataContractField = {
@@ -376,8 +377,8 @@ export const approvalRules: ApprovalRule[] = [
 ];
 
 export const artifactTypes: ArtifactType[] = [
-  { id: "raw-lead-export", label: "原始线索导出", ownerModule: "地图采集", expectedPathPattern: "exports/*.csv", reuseAction: "导入清洗流程" },
-  { id: "cleaned-lead-table", label: "清洗后客户表", ownerModule: "客户清洗", expectedPathPattern: "artifacts/leads/*.csv", reuseAction: "进入背调或开发信活动" },
+  { id: "raw-lead-export", label: "原始线索导出", ownerModule: "地图采集", expectedPathPattern: "exports/*.csv", reuseAction: "导入清洗流程", dataContractIds: ["lead"] },
+  { id: "cleaned-lead-table", label: "清洗后客户表", ownerModule: "客户清洗", expectedPathPattern: "artifacts/leads/*.csv", reuseAction: "进入背调或开发信活动", dataContractIds: ["cleaned-lead"] },
   { id: "duplicate-report", label: "去重报告", ownerModule: "客户清洗", expectedPathPattern: "artifacts/reports/*duplicate*.md", reuseAction: "复核名单质量" },
   { id: "intelligence-report", label: "客户背调报告", ownerModule: "情报官", expectedPathPattern: "reports/*.md", reuseAction: "支持客户分级和开发信个性化" },
   { id: "customer-score-table", label: "客户分级表", ownerModule: "AgentCore OS", expectedPathPattern: "artifacts/scoring/*.json", reuseAction: "选择开发优先级" },
