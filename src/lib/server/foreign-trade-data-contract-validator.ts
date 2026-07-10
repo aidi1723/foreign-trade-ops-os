@@ -1,4 +1,4 @@
-import { open, stat } from "node:fs/promises";
+import { lstat, open } from "node:fs/promises";
 import path from "node:path";
 
 import type {
@@ -7,9 +7,9 @@ import type {
 } from "@/lib/foreign-trade-data-contract-validation";
 import {
   dataContracts,
-  foreignTradeProjects,
   type DataContract,
 } from "@/lib/foreign-trade-workflows";
+import { resolveSafeForeignTradeLocalFile } from "@/lib/server/foreign-trade-local-path";
 
 export type {
   DataContractValidationResult,
@@ -27,19 +27,6 @@ const HEADER_READ_BYTES = 64 * 1024;
 
 function getDataContract(contractId: string) {
   return dataContracts.find((contract) => contract.id === contractId) ?? null;
-}
-
-function defaultAllowedRoots() {
-  return Array.from(new Set(foreignTradeProjects.map((project) => project.localPath)));
-}
-
-function isPathInsideAllowedRoots(filePath: string, allowedRoots: string[]) {
-  const resolvedFilePath = path.resolve(filePath);
-  return allowedRoots.some((root) => {
-    const resolvedRoot = path.resolve(root);
-    const relative = path.relative(resolvedRoot, resolvedFilePath);
-    return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-  });
 }
 
 function emptyResult(
@@ -130,21 +117,23 @@ export async function validateDataContractCsvFile(
     return emptyResult(input, contract, "unsupported-file-type", buildMessage("unsupported-file-type", [], []));
   }
 
-  const allowedRoots = input.allowedRoots ?? defaultAllowedRoots();
-  if (!isPathInsideAllowedRoots(input.filePath, allowedRoots)) {
-    return emptyResult(input, contract, "blocked-path", buildMessage("blocked-path", [], []));
-  }
-
   try {
-    const fileStat = await stat(input.filePath);
-    if (!fileStat.isFile()) {
+    const fileStat = await lstat(input.filePath);
+    if (!fileStat.isFile() && !fileStat.isSymbolicLink()) {
       return emptyResult(input, contract, "missing-file", buildMessage("missing-file", [], []));
     }
   } catch {
     return emptyResult(input, contract, "missing-file", buildMessage("missing-file", [], []));
   }
 
-  const headers = parseCsvHeader(await readFirstLine(input.filePath));
+  let safeFilePath: string;
+  try {
+    safeFilePath = await resolveSafeForeignTradeLocalFile(input.filePath, input.allowedRoots);
+  } catch {
+    return emptyResult(input, contract, "blocked-path", buildMessage("blocked-path", [], []));
+  }
+
+  const headers = parseCsvHeader(await readFirstLine(safeFilePath));
   const expectedFields = contract.fields.map((field) => field.key);
   const requiredFields = contract.fields.filter((field) => field.required).map((field) => field.key);
   const missingFields = expectedFields.filter((field) => !headers.includes(field));

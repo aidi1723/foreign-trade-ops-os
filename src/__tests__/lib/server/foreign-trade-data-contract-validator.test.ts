@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -87,6 +87,46 @@ describe("foreign trade data contract validator", () => {
     ).resolves.toMatchObject({
       ok: false,
       status: "blocked-path",
+    });
+  });
+
+  it.each(["outside", "inside"])("blocks an in-root CSV symlink pointing %s", async (target) => {
+    const targetDirectory = target === "inside" ? tmpDir : await mkdtemp(path.join(os.tmpdir(), "foreign-trade-outside-"));
+    const targetPath = path.join(targetDirectory, "target.csv");
+    const linkedPath = path.join(tmpDir, "linked.csv");
+    await writeFile(targetPath, "lead_id,source,company_name,country,source_file,created_at\n");
+    await symlink(targetPath, linkedPath);
+
+    try {
+      await expect(
+        validateDataContractCsvFile({
+          contractId: "lead",
+          filePath: linkedPath,
+          allowedRoots: [tmpDir],
+        }),
+      ).resolves.toMatchObject({
+        ok: false,
+        status: "blocked-path",
+        rowContentInspected: false,
+      });
+    } finally {
+      if (target === "outside") {
+        await rm(targetDirectory, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("keeps a missing lexical CSV path classified as missing-file", async () => {
+    await expect(
+      validateDataContractCsvFile({
+        contractId: "lead",
+        filePath: path.join(tmpDir, "missing.csv"),
+        allowedRoots: [tmpDir],
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      status: "missing-file",
+      rowContentInspected: false,
     });
   });
 });
