@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   buildDefaultForeignTradeCleaningRules,
@@ -109,6 +109,20 @@ describe("foreign trade cleaning rules", () => {
 
     expect(result.fieldMappings.lead_id).toBe("LEAD_ID");
     expect(result.fieldMappings.normalized_email).toBe("Normalized_Email");
+  });
+
+  it("matches headers independently of locale-specific case folding", () => {
+    const localeLowerCase = vi
+      .spyOn(String.prototype, "toLocaleLowerCase")
+      .mockImplementation(function localeSensitiveLowerCase() {
+        return this.toString().replaceAll("I", "ı").toLowerCase();
+      });
+
+    try {
+      expect(buildDefaultForeignTradeCleaningRules(["LEAD_ID"]).fieldMappings.lead_id).toBe("LEAD_ID");
+    } finally {
+      localeLowerCase.mockRestore();
+    }
   });
 
   it("normalizes duplicate dedupe keys while preserving order", () => {

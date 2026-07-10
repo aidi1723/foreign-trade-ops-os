@@ -137,7 +137,7 @@ export function buildDefaultForeignTradeCleaningRules(
 ): ForeignTradeCleaningRuleSet {
   const caseInsensitiveHeaders = new Map<string, string>();
   for (const header of sourceHeaders) {
-    const normalizedHeader = header.toLocaleLowerCase();
+    const normalizedHeader = header.toLowerCase();
     if (!caseInsensitiveHeaders.has(normalizedHeader)) {
       caseInsensitiveHeaders.set(normalizedHeader, header);
     }
@@ -147,7 +147,7 @@ export function buildDefaultForeignTradeCleaningRules(
     fieldMappings: Object.fromEntries(
       TARGET_KEYS.map((target) => [
         target,
-        sourceHeaders.includes(target) ? target : (caseInsensitiveHeaders.get(target.toLocaleLowerCase()) ?? null),
+        sourceHeaders.includes(target) ? target : (caseInsensitiveHeaders.get(target.toLowerCase()) ?? null),
       ]),
     ),
     trimValues: true,
