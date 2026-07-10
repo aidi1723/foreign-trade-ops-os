@@ -6,6 +6,7 @@ import {
   isForeignTradeCleaningPreview,
   validateForeignTradeCleaningRules,
   type ForeignTradeCleaningPreview,
+  type ForeignTradeCleaningRuleValidation,
   type ForeignTradeCleaningRuleSet,
 } from "@/lib/foreign-trade-cleaning";
 import type { DataContractValidationResult } from "@/lib/foreign-trade-data-contract-validation";
@@ -111,7 +112,7 @@ describe("foreign trade cleaning rules", () => {
   });
 
   it("normalizes duplicate dedupe keys while preserving order", () => {
-    const result = validateForeignTradeCleaningRules(
+    const result: ForeignTradeCleaningRuleValidation = validateForeignTradeCleaningRules(
       rules({ dedupeEnabled: true, dedupeKeys: ["normalized_email", "lead_id", "normalized_email"] }),
       SOURCE_HEADERS,
     );

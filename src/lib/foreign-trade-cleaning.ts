@@ -73,7 +73,7 @@ export type ForeignTradeCleaningApiError = {
   };
 };
 
-export type ForeignTradeCleaningRuleValidationResult =
+export type ForeignTradeCleaningRuleValidation =
   | { ok: true; rules: ForeignTradeCleaningRuleSet }
   | { ok: false; errors: string[] };
 
@@ -160,7 +160,7 @@ export function buildDefaultForeignTradeCleaningRules(
 export function validateForeignTradeCleaningRules(
   input: unknown,
   sourceHeaders: readonly string[],
-): ForeignTradeCleaningRuleValidationResult {
+): ForeignTradeCleaningRuleValidation {
   const errors: string[] = [];
   if (!isRecord(input)) return { ok: false, errors: ["Rules must be an object."] };
 
