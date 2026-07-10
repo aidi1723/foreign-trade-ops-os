@@ -6,8 +6,79 @@ import {
   hydrateForeignTradeValidationRecords,
   recordForeignTradeValidationResult,
   removeForeignTradeValidationRecord,
+  type ForeignTradeValidationRecord,
 } from "@/lib/foreign-trade-validation-records";
 import type { DataContractValidationResult } from "@/lib/foreign-trade-data-contract-validation";
+
+type ValidationRecordTombstone = {
+  id: string;
+  updatedAt: number;
+  deletedAt: number;
+};
+
+const serverRecords = new Map<string, ForeignTradeValidationRecord>();
+const serverTombstones = new Map<string, ValidationRecordTombstone>();
+const deleteFailures = new Map<string, number>();
+
+function jsonResponse(data: unknown) {
+  return new Response(JSON.stringify(data), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function requestUrl(input: RequestInfo | URL) {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.toString();
+  return input.url;
+}
+
+function createFetchMock() {
+  return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as {
+        validationRecord: ForeignTradeValidationRecord;
+      };
+      serverRecords.set(body.validationRecord.id, body.validationRecord);
+      return jsonResponse({
+        ok: true,
+        data: { validationRecord: body.validationRecord, tombstone: null },
+      });
+    }
+
+    if (init?.method === "DELETE") {
+      const recordId = decodeURIComponent(requestUrl(input).split("/").at(-1) ?? "");
+      const failuresRemaining = deleteFailures.get(recordId) ?? 0;
+      if (failuresRemaining > 0) {
+        deleteFailures.set(recordId, failuresRemaining - 1);
+        throw new Error("offline");
+      }
+      const { updatedAt } = JSON.parse(String(init.body)) as { updatedAt: number };
+      const tombstone = { id: recordId, updatedAt, deletedAt: updatedAt };
+      serverRecords.delete(recordId);
+      serverTombstones.set(recordId, tombstone);
+      return jsonResponse({
+        ok: true,
+        data: { validationRecord: null, tombstone },
+      });
+    }
+
+    return jsonResponse({
+      ok: true,
+      data: {
+        validationRecords: Array.from(serverRecords.values()),
+        tombstones: Array.from(serverTombstones.values()),
+      },
+    });
+  });
+}
+
+async function flushAsyncWork() {
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+}
 
 function result(checkedAt: number, filePath = "/tmp/leads.csv"): DataContractValidationResult {
   return {
@@ -30,18 +101,28 @@ function result(checkedAt: number, filePath = "/tmp/leads.csv"): DataContractVal
 
 describe("foreign trade validation records", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-07-10T00:00:00.000Z"));
     window.localStorage.clear();
-    vi.stubGlobal("fetch", vi.fn(() => new Promise(() => undefined)));
+    serverRecords.clear();
+    serverTombstones.clear();
+    deleteFailures.clear();
+    vi.stubGlobal("fetch", createFetchMock());
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    deleteFailures.clear();
+    await vi.runOnlyPendingTimersAsync();
+    await flushAsyncWork();
+    vi.clearAllTimers();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
 
   it("appends repeated checks as independent records in newest-first order", () => {
     vi.spyOn(Date, "now").mockReturnValue(1_000);
-    vi.spyOn(Math, "random").mockReturnValueOnce(0.1).mockReturnValueOnce(0.2);
+    vi.spyOn(Math, "random").mockReturnValue(0.1);
 
     recordForeignTradeValidationResult({ result: result(10), source: "data-contract" });
     recordForeignTradeValidationResult({ result: result(20), source: "data-contract" });
@@ -65,6 +146,30 @@ describe("foreign trade validation records", () => {
     expect(records).toHaveLength(200);
     expect(records[0]?.filePath).toBe("/tmp/200.csv");
     expect(records.some((record) => record.filePath === "/tmp/0.csv")).toBe(false);
+  });
+
+  it("uses id as a deterministic tie-breaker before applying the 200-record limit", async () => {
+    const timestamp = 1_000;
+    const records = Array.from({ length: 201 }, (_, index) => {
+      const id = `record-${index.toString().padStart(3, "0")}`;
+      return {
+        ...result(timestamp, `/tmp/${id}.csv`),
+        id,
+        source: "data-contract" as const,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      };
+    });
+    for (const record of records) serverRecords.set(record.id, record);
+
+    await hydrateForeignTradeValidationRecords(true);
+
+    expect(getForeignTradeValidationRecords().map((record) => record.id)).toEqual(
+      records
+        .map((record) => record.id)
+        .sort((left, right) => right.localeCompare(left, "en"))
+        .slice(0, 200),
+    );
   });
 
   it("removes a record locally and syncs its tombstone contract", () => {
@@ -122,49 +227,74 @@ describe("foreign trade validation records", () => {
     );
   });
 
-  it("applies server tombstones during hydration so old local records do not revive", async () => {
+  it("keeps a locally deleted record hidden when DELETE fails and hydration sees the server copy", async () => {
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    await flushAsyncWork();
+    deleteFailures.set(recordId, 3);
+
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+    await hydrateForeignTradeValidationRecords(true);
+
+    expect(serverRecords.has(recordId)).toBe(true);
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+  });
+
+  it("retries a failed deletion after module reload without reviving the record", async () => {
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    await flushAsyncWork();
+    deleteFailures.set(recordId, 1);
+
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
+    vi.resetModules();
+    const reloadedRecords = await import("@/lib/foreign-trade-validation-records");
+
+    await reloadedRecords.hydrateForeignTradeValidationRecords(true);
+    await flushAsyncWork();
+
+    expect(reloadedRecords.getForeignTradeValidationRecords()).toEqual([]);
+    expect(
+      fetchMock.mock.calls.some(([, init]) => init?.method === "DELETE"),
+    ).toBe(true);
+    expect(serverRecords.has(recordId)).toBe(false);
+  });
+
+  it("clears a pending deletion intent when hydration receives its server tombstone", async () => {
     const recordId = recordForeignTradeValidationResult({
       result: result(1),
       source: "data-contract",
     });
     const [record] = getForeignTradeValidationRecords();
+    await flushAsyncWork();
+    deleteFailures.set(recordId, 2);
 
+    removeForeignTradeValidationRecord(recordId);
+    await flushAsyncWork();
+    serverRecords.delete(recordId);
+    serverTombstones.set(recordId, {
+      id: recordId,
+      updatedAt: record.updatedAt,
+      deletedAt: record.updatedAt,
+    });
+    await hydrateForeignTradeValidationRecords(true);
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockClear();
-    fetchMock.mockImplementation((_input, init) => {
-      if (init?.method === "GET") {
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              ok: true,
-              data: {
-                validationRecords: [],
-                tombstones: [
-                  {
-                    id: recordId,
-                    updatedAt: record?.updatedAt,
-                    deletedAt: record?.updatedAt,
-                  },
-                ],
-              },
-            }),
-            {
-              status: 200,
-              headers: { "Content-Type": "application/json" },
-            },
-          ),
-        );
-      }
-      return new Promise(() => undefined);
-    });
+    vi.resetModules();
+    const reloadedRecords = await import("@/lib/foreign-trade-validation-records");
 
-    await hydrateForeignTradeValidationRecords(true);
+    await reloadedRecords.hydrateForeignTradeValidationRecords(true);
 
-    expect(getForeignTradeValidationRecords()).toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/runtime/state/foreign-trade-validation-records",
-      { method: "GET", cache: "no-store" },
-    );
+    expect(fetchMock.mock.calls[0]?.[1]?.method).toBe("GET");
+    expect(reloadedRecords.getForeignTradeValidationRecords()).toEqual([]);
   });
 });
