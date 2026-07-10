@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ForeignTradeOpsConsoleAppWindow } from "@/components/apps/ForeignTradeOpsConsoleAppWindow";
 import type {
@@ -83,7 +83,33 @@ function emptyHealthResponse() {
   };
 }
 
-function artifactHealthResponse() {
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((promiseResolve) => {
+    resolve = promiseResolve;
+  });
+  return { promise, resolve };
+}
+
+function invokeButtonClickIgnoringDisabled(button: HTMLElement) {
+  const reactPropsKey = Object.keys(button).find((key) => key.startsWith("__reactProps$"));
+  const reactProps = reactPropsKey
+    ? (button as unknown as Record<string, { onClick?: () => void }>)[reactPropsKey]
+    : undefined;
+  if (!reactProps?.onClick) throw new Error("React click handler not found");
+  act(() => reactProps.onClick?.());
+}
+
+function artifactHealthResponse(
+  recentFiles = [
+    {
+      name: "sample.csv",
+      relativePath: "artifacts/leads/sample.csv",
+      modifiedAt: 1,
+      size: 128,
+    },
+  ],
+) {
   return {
     ok: true,
     json: async () => ({
@@ -97,15 +123,8 @@ function artifactHealthResponse() {
           expectedPathPattern: "artifacts/leads/*.csv",
           expectedDirectory: "artifacts/leads",
           status: "ready",
-          recentFiles: [
-            {
-              name: "sample.csv",
-              relativePath: "artifacts/leads/sample.csv",
-              modifiedAt: 1,
-              size: 128,
-            },
-          ],
-          message: "发现 1 个产物",
+          recentFiles,
+          message: `发现 ${recentFiles.length} 个产物`,
           checkedAt: 1,
         },
       ],
@@ -122,6 +141,37 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     onMinimize: vi.fn(),
     onClose: vi.fn(),
   };
+
+  function renderOverlappingLeadChecks() {
+    const olderRequest = createDeferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    const newerRequest = createDeferred<{ ok: boolean; json: () => Promise<unknown> }>();
+    const validationRequests = [olderRequest, newerRequest];
+    let validationRequestIndex = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (!url.includes("/data-contracts/validate")) return emptyHealthResponse();
+        const deferred = validationRequests[validationRequestIndex];
+        validationRequestIndex += 1;
+        return deferred.promise;
+      }),
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
+    expect(leadContract).not.toBeNull();
+    const contractActions = within(leadContract as HTMLElement);
+    const checkButton = contractActions.getByRole("button", { name: "检查 CSV 表头" });
+    fireEvent.change(contractActions.getByLabelText("Lead 客户线索 CSV 路径"), {
+      target: { value: "/tmp/leads.csv" },
+    });
+    fireEvent.click(checkButton);
+    invokeButtonClickIgnoringDisabled(checkButton);
+
+    return { olderRequest, newerRequest, contractActions, checkButton };
+  }
 
   beforeEach(() => {
     workflowRunMocks.getTasks.mockReturnValue([]);
@@ -678,6 +728,16 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       artifactId: "cleaned-lead-table",
     });
 
+    fireEvent.click(inspectButton);
+    await waitFor(() => {
+      expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(2);
+    });
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenNthCalledWith(2, {
+      result: validationResult,
+      source: "artifact",
+      artifactId: "cleaned-lead-table",
+    });
+
     fireEvent.click(screen.getByRole("button", { name: "生成清洗计划" }));
 
     expect(workflowRunMocks.createTask).toHaveBeenCalledWith(
@@ -982,6 +1042,150 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       expect(contractActions.queryByRole("alert")).not.toBeInTheDocument();
       expect(contractActions.getByText("字段合同通过")).toBeInTheDocument();
     });
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps artifact loading states independent while different files validate concurrently", async () => {
+    const firstRequest = createDeferred<{
+      ok: boolean;
+      json: () => Promise<unknown>;
+    }>();
+    const secondRequest = createDeferred<{
+      ok: boolean;
+      json: () => Promise<unknown>;
+    }>();
+    const validationRequests = [firstRequest, secondRequest];
+    let validationRequestIndex = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/artifacts/health")) {
+          return artifactHealthResponse([
+            {
+              name: "sample.csv",
+              relativePath: "artifacts/leads/sample.csv",
+              modifiedAt: 2,
+              size: 128,
+            },
+            {
+              name: "second.csv",
+              relativePath: "artifacts/leads/second.csv",
+              modifiedAt: 1,
+              size: 256,
+            },
+          ]);
+        }
+        if (url.includes("/data-contracts/validate")) {
+          const deferred = validationRequests[validationRequestIndex];
+          validationRequestIndex += 1;
+          return deferred.promise;
+        }
+        return emptyHealthResponse();
+      }),
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    const firstButton = await screen.findByRole("button", {
+      name: "检查此产物字段：artifacts/leads/sample.csv",
+    });
+    const secondButton = screen.getByRole("button", {
+      name: "检查此产物字段：artifacts/leads/second.csv",
+    });
+
+    fireEvent.click(firstButton);
+    fireEvent.click(secondButton);
+    expect(firstButton).toBeDisabled();
+    expect(secondButton).toBeDisabled();
+
+    const firstResult = buildValidationResult({
+      contractId: "cleaned-lead",
+      filePath: "/Volumes/MacSSD/项目开发/外贸全流程/artifacts/leads/sample.csv",
+    });
+    firstRequest.resolve({
+      ok: true,
+      json: async () => ({ ok: true, result: firstResult }),
+    });
+    await waitFor(() => {
+      expect(firstButton).toBeEnabled();
+      expect(secondButton).toBeDisabled();
+    });
+
+    const secondResult = buildValidationResult({
+      contractId: "cleaned-lead",
+      filePath: "/Volumes/MacSSD/项目开发/外贸全流程/artifacts/leads/second.csv",
+    });
+    secondRequest.resolve({
+      ok: true,
+      json: async () => ({ ok: true, result: secondResult }),
+    });
+    await waitFor(() => {
+      expect(secondButton).toBeEnabled();
+      expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("records but does not render an older formal result that finishes after a newer result", async () => {
+    const { olderRequest, newerRequest, contractActions, checkButton } =
+      renderOverlappingLeadChecks();
+
+    const newerResult = buildValidationResult({ message: "较新的字段合同通过", checkedAt: 2 });
+    newerRequest.resolve({
+      ok: true,
+      json: async () => ({ ok: true, result: newerResult }),
+    });
+    await waitFor(() => {
+      expect(contractActions.getByText("较新的字段合同通过")).toBeInTheDocument();
+    });
+
+    const olderResult = buildValidationResult({
+      status: "invalid",
+      missingFields: ["country"],
+      missingRequiredFields: ["country"],
+      message: "较旧的缺少必填字段：country",
+      checkedAt: 1,
+    });
+    olderRequest.resolve({
+      ok: true,
+      json: async () => ({ ok: true, result: olderResult }),
+    });
+    await waitFor(() => {
+      expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(2);
+    });
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenNthCalledWith(1, {
+      result: newerResult,
+      source: "data-contract",
+    });
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenNthCalledWith(2, {
+      result: olderResult,
+      source: "data-contract",
+    });
+    expect(contractActions.getByText("较新的字段合同通过")).toBeInTheDocument();
+    expect(contractActions.queryByText("较旧的缺少必填字段：country")).not.toBeInTheDocument();
+    expect(contractActions.queryByRole("alert")).not.toBeInTheDocument();
+    expect(checkButton).toBeEnabled();
+  });
+
+  it("does not restore an older request error after a newer check succeeds", async () => {
+    const { olderRequest, newerRequest, contractActions, checkButton } =
+      renderOverlappingLeadChecks();
+
+    const newerResult = buildValidationResult({ message: "恢复检查通过", checkedAt: 2 });
+    newerRequest.resolve({
+      ok: true,
+      json: async () => ({ ok: true, result: newerResult }),
+    });
+    await waitFor(() => {
+      expect(contractActions.getByText("恢复检查通过")).toBeInTheDocument();
+    });
+
+    olderRequest.resolve({ ok: false, json: async () => ({ ok: false }) });
+    await waitFor(() => {
+      expect(checkButton).toBeEnabled();
+    });
+    expect(contractActions.getByText("恢复检查通过")).toBeInTheDocument();
+    expect(contractActions.queryByRole("alert")).not.toBeInTheDocument();
     expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
   });
 });
