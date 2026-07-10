@@ -401,22 +401,49 @@ describe("foreign trade validation record store", () => {
     expect(snapshot.tombstones.at(-1)?.id).toBe("deleted-50");
   });
 
-  it("uses full-sync replacement semantics and does not persist tombstone inputs", async () => {
-    jsonStore.value = [
-      record(1),
-      { id: "previously-deleted", updatedAt: 50, deletedAt: 50 },
-    ];
+  it("full-sync replaces live records while preserving server tombstone barriers", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(100);
+    await upsertForeignTradeValidationRecordInStore(record(1, { updatedAt: 50 }));
+    await upsertForeignTradeValidationRecordInStore(record(8, { updatedAt: 40 }));
+    await upsertForeignTradeValidationRecordInStore(record(9, { updatedAt: 60 }));
+    await removeForeignTradeValidationRecordFromStore("record-1", 50);
+    await removeForeignTradeValidationRecordFromStore("record-8", 40);
 
-    const result = await writeForeignTradeValidationRecordsToStore([
+    const staleSync = await writeForeignTradeValidationRecordsToStore([
+      record(1, { updatedAt: 100, message: "stale" }),
       record(2, { updatedAt: 20 }),
-      { id: "record-2", updatedAt: 20, deletedAt: 20 },
+    ]);
+
+    expect(staleSync.map((item) => item.id)).toEqual(["record-2"]);
+    await expect(listForeignTradeValidationRecordStoreSnapshot()).resolves.toEqual({
+      validationRecords: [expect.objectContaining({ id: "record-2" })],
+      tombstones: [
+        { id: "record-8", updatedAt: 100, deletedAt: 100 },
+        { id: "record-1", updatedAt: 100, deletedAt: 100 },
+      ],
+    });
+    await expect(
+      upsertForeignTradeValidationRecordInStore(
+        record(1, { updatedAt: 100, message: "still stale" }),
+      ),
+    ).resolves.toEqual({
+      validationRecord: null,
+      tombstone: { id: "record-1", updatedAt: 100, deletedAt: 100 },
+      accepted: false,
+    });
+
+    const newerSync = await writeForeignTradeValidationRecordsToStore([
+      record(1, { updatedAt: 101, message: "newer" }),
       record(3, { updatedAt: 30 }),
     ]);
 
-    expect(result.map((item) => item.id)).toEqual(["record-3"]);
+    expect(newerSync.map((item) => item.id)).toEqual(["record-3", "record-1"]);
     await expect(listForeignTradeValidationRecordStoreSnapshot()).resolves.toEqual({
-      validationRecords: [expect.objectContaining({ id: "record-3" })],
-      tombstones: [],
+      validationRecords: [
+        expect.objectContaining({ id: "record-3" }),
+        expect.objectContaining({ id: "record-1", updatedAt: 101, message: "newer" }),
+      ],
+      tombstones: [{ id: "record-8", updatedAt: 100, deletedAt: 100 }],
     });
   });
 });

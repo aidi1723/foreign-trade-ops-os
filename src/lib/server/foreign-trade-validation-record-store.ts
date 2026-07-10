@@ -3,11 +3,7 @@ import type {
   ForeignTradeValidationRecord,
   ForeignTradeValidationRecordSource,
 } from "@/lib/foreign-trade-validation-records";
-import {
-  readJsonFile,
-  readModifyWrite,
-  writeJsonFile,
-} from "@/lib/server/json-store";
+import { readJsonFile, readModifyWrite } from "@/lib/server/json-store";
 
 const FILE_NAME = "foreign-trade-validation-records.json";
 const MAX_RECORDS = 200;
@@ -205,8 +201,14 @@ export async function listForeignTradeValidationRecordStoreSnapshot() {
 }
 
 export async function writeForeignTradeValidationRecordsToStore(input: unknown) {
-  const validationRecords = liveRecords(normalizeEntries(input));
-  await writeJsonFile(FILE_NAME, validationRecords);
+  const incomingRecords = liveRecords(normalizeEntries(input));
+  let validationRecords: ForeignTradeValidationRecord[] = [];
+  await readModifyWrite<unknown[]>(FILE_NAME, [], (current) => {
+    const existingTombstones = tombstones(normalizeEntries(current));
+    const next = normalizeEntries([...incomingRecords, ...existingTombstones]);
+    validationRecords = liveRecords(next);
+    return next;
+  });
   return validationRecords;
 }
 
