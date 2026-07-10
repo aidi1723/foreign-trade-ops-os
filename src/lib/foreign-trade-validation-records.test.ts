@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearForeignTradeValidationRecords,
   getForeignTradeValidationRecords,
+  hydrateForeignTradeValidationRecords,
   recordForeignTradeValidationResult,
   removeForeignTradeValidationRecord,
 } from "@/lib/foreign-trade-validation-records";
@@ -66,17 +67,104 @@ describe("foreign trade validation records", () => {
     expect(records.some((record) => record.filePath === "/tmp/0.csv")).toBe(false);
   });
 
-  it("removes one record and clears all records locally", () => {
+  it("removes a record locally and syncs its tombstone contract", () => {
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    const [record] = getForeignTradeValidationRecords();
+
+    removeForeignTradeValidationRecord(recordId);
+
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+    const deleteCall = vi
+      .mocked(fetch)
+      .mock.calls.find(([, init]) => init?.method === "DELETE");
+    expect(deleteCall?.[0]).toBe(
+      `/api/runtime/state/foreign-trade-validation-records/${encodeURIComponent(recordId)}`,
+    );
+    expect(deleteCall?.[1]).toMatchObject({
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ updatedAt: record?.updatedAt }),
+    });
+  });
+
+  it("clears locally and syncs one deletion for each previous record", () => {
     const firstId = recordForeignTradeValidationResult({
       result: result(1),
       source: "data-contract",
     });
-    recordForeignTradeValidationResult({ result: result(2), source: "data-contract" });
-
-    removeForeignTradeValidationRecord(firstId);
-    expect(getForeignTradeValidationRecords()).toHaveLength(1);
+    const secondId = recordForeignTradeValidationResult({
+      result: result(2),
+      source: "data-contract",
+    });
+    const updatedAtById = new Map(
+      getForeignTradeValidationRecords().map((record) => [record.id, record.updatedAt]),
+    );
 
     clearForeignTradeValidationRecords();
+
     expect(getForeignTradeValidationRecords()).toEqual([]);
+    const deleteCalls = vi
+      .mocked(fetch)
+      .mock.calls.filter(([, init]) => init?.method === "DELETE");
+    expect(deleteCalls).toHaveLength(2);
+    expect(
+      deleteCalls.map(([url, init]) => ({ url, body: init?.body })),
+    ).toEqual(
+      expect.arrayContaining(
+        [firstId, secondId].map((recordId) => ({
+          url: `/api/runtime/state/foreign-trade-validation-records/${encodeURIComponent(recordId)}`,
+          body: JSON.stringify({ updatedAt: updatedAtById.get(recordId) }),
+        })),
+      ),
+    );
+  });
+
+  it("applies server tombstones during hydration so old local records do not revive", async () => {
+    const recordId = recordForeignTradeValidationResult({
+      result: result(1),
+      source: "data-contract",
+    });
+    const [record] = getForeignTradeValidationRecords();
+
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockClear();
+    fetchMock.mockImplementation((_input, init) => {
+      if (init?.method === "GET") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ok: true,
+              data: {
+                validationRecords: [],
+                tombstones: [
+                  {
+                    id: recordId,
+                    updatedAt: record?.updatedAt,
+                    deletedAt: record?.updatedAt,
+                  },
+                ],
+              },
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          ),
+        );
+      }
+      return new Promise(() => undefined);
+    });
+
+    await hydrateForeignTradeValidationRecords(true);
+
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/runtime/state/foreign-trade-validation-records",
+      { method: "GET", cache: "no-store" },
+    );
   });
 });
