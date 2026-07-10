@@ -24,9 +24,10 @@ import {
   buildForeignTradeCleaningPlan,
   getArtifactDataContracts,
 } from "@/lib/foreign-trade-artifact-contracts";
-import type {
-  DataContractValidationResult,
-  DataContractValidationStatus,
+import {
+  isDataContractValidationResult,
+  type DataContractValidationResult,
+  type DataContractValidationStatus,
 } from "@/lib/foreign-trade-data-contract-validation";
 import {
   clearForeignTradeValidationRecords,
@@ -1245,46 +1246,6 @@ function ArtifactHealthBadge({ health }: { health?: ForeignTradeArtifactHealth }
 
 function artifactFilePath(projectPath: string, relativePath: string) {
   return `${projectPath.replace(/\/+$/, "")}/${relativePath.replace(/^\/+/, "")}`;
-}
-
-const dataContractValidationStatuses = new Set<DataContractValidationResult["status"]>([
-  "valid",
-  "warning",
-  "invalid",
-  "missing-file",
-  "blocked-path",
-  "unsupported-file-type",
-  "unknown-contract",
-]);
-
-function isDataContractValidationResult(value: unknown): value is DataContractValidationResult {
-  if (!value || typeof value !== "object") return false;
-  const result = value as Record<string, unknown>;
-  const stringFields = ["contractId", "contractTitle", "filePath", "message"];
-  const arrayFields = [
-    "headers",
-    "expectedFields",
-    "requiredFields",
-    "missingFields",
-    "missingRequiredFields",
-    "extraHeaders",
-  ];
-  return (
-    typeof result.ok === "boolean" &&
-    typeof result.status === "string" &&
-    dataContractValidationStatuses.has(
-      result.status as DataContractValidationResult["status"],
-    ) &&
-    stringFields.every((field) => typeof result[field] === "string") &&
-    arrayFields.every(
-      (field) =>
-        Array.isArray(result[field]) &&
-        (result[field] as unknown[]).every((item) => typeof item === "string"),
-    ) &&
-    result.rowContentInspected === false &&
-    typeof result.checkedAt === "number" &&
-    Number.isFinite(result.checkedAt)
-  );
 }
 
 function Artifacts({
