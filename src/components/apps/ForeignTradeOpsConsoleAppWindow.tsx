@@ -24,6 +24,7 @@ import {
   getArtifactDataContracts,
 } from "@/lib/foreign-trade-artifact-contracts";
 import type { DataContractValidationResult } from "@/lib/foreign-trade-data-contract-validation";
+import { recordForeignTradeValidationResult } from "@/lib/foreign-trade-validation-records";
 import type { ForeignTradeArtifactHealth } from "@/lib/server/foreign-trade-artifact-health";
 import type { ForeignTradeProjectHealth } from "@/lib/server/foreign-trade-project-health";
 import {
@@ -1207,14 +1208,17 @@ function Artifacts({
   onCreateCleaningPlanTask: (validation: DataContractValidationResult) => void;
 }) {
   const [validationByFilePath, setValidationByFilePath] = useState<Record<string, DataContractValidationResult>>({});
+  const [validationErrorByFilePath, setValidationErrorByFilePath] = useState<Record<string, string>>({});
   const [validatingFilePath, setValidatingFilePath] = useState<string | null>(null);
 
   const validateArtifactCsv = async (
+    artifactId: string,
     contract: DataContract,
     projectPath: string,
     relativePath: string,
   ) => {
     const filePath = artifactFilePath(projectPath, relativePath);
+    setValidationErrorByFilePath((current) => ({ ...current, [filePath]: "" }));
     setValidatingFilePath(filePath);
     try {
       const res = await fetch("/api/runtime/foreign-trade/data-contracts/validate", {
@@ -1222,15 +1226,26 @@ function Artifacts({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contractId: contract.id, filePath }),
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("validation request failed");
       const payload = (await res.json()) as {
         ok?: boolean;
         result?: DataContractValidationResult;
       };
-      if (!payload.ok || !payload.result) return;
+      if (!payload.ok || !payload.result) throw new Error("invalid validation response");
+      const result = payload.result;
       setValidationByFilePath((current) => ({
         ...current,
-        [filePath]: payload.result as DataContractValidationResult,
+        [filePath]: result,
+      }));
+      recordForeignTradeValidationResult({
+        result,
+        source: "artifact",
+        artifactId,
+      });
+    } catch {
+      setValidationErrorByFilePath((current) => ({
+        ...current,
+        [filePath]: "检查失败，请重试",
       }));
     } finally {
       setValidatingFilePath(null);
@@ -1294,6 +1309,7 @@ function Artifacts({
                   {health.recentFiles.map((file) => {
                     const filePath = artifactFilePath(health.projectPath, file.relativePath);
                     const validation = validationByFilePath[filePath];
+                    const validationError = validationErrorByFilePath[filePath];
                     const hasCleaningProblems = Boolean(
                       validation?.missingRequiredFields.length || validation?.extraHeaders.length,
                     );
@@ -1303,7 +1319,7 @@ function Artifacts({
                         {contract ? (
                           <button
                             type="button"
-                            onClick={() => void validateArtifactCsv(contract, health.projectPath, file.relativePath)}
+                            onClick={() => void validateArtifactCsv(artifact.id, contract, health.projectPath, file.relativePath)}
                             disabled={validatingFilePath === filePath}
                             aria-label={`检查此产物字段：${file.relativePath}`}
                             className="inline-flex h-8 shrink-0 items-center gap-2 rounded-md border border-cyan-300/30 bg-cyan-300/10 px-2 text-xs text-cyan-100 transition hover:bg-cyan-300/15 disabled:cursor-wait disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
@@ -1311,6 +1327,11 @@ function Artifacts({
                             <FileText className="h-4 w-4" />
                             {validatingFilePath === filePath ? "检查中" : "检查此产物字段"}
                           </button>
+                        ) : null}
+                        {validationError ? (
+                          <div role="alert" className="w-full text-sm text-rose-200">
+                            {validationError}
+                          </div>
                         ) : null}
                         {validation ? (
                           <div className="w-full rounded-md border border-white/10 bg-white/[0.03] p-3 font-sans text-sm">
@@ -1359,11 +1380,13 @@ function DataContracts({
 }) {
   const [csvPathByContractId, setCsvPathByContractId] = useState<Record<string, string>>({});
   const [validationByContractId, setValidationByContractId] = useState<Record<string, DataContractValidationResult>>({});
+  const [validationErrorByContractId, setValidationErrorByContractId] = useState<Record<string, string>>({});
   const [validatingContractId, setValidatingContractId] = useState<string | null>(null);
 
   const validateCsvHeader = async (contract: DataContract) => {
     const filePath = csvPathByContractId[contract.id]?.trim();
     if (!filePath) return;
+    setValidationErrorByContractId((current) => ({ ...current, [contract.id]: "" }));
     setValidatingContractId(contract.id);
     try {
       const res = await fetch("/api/runtime/foreign-trade/data-contracts/validate", {
@@ -1371,15 +1394,22 @@ function DataContracts({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ contractId: contract.id, filePath }),
       });
-      if (!res.ok) return;
+      if (!res.ok) throw new Error("validation request failed");
       const payload = (await res.json()) as {
         ok?: boolean;
         result?: DataContractValidationResult;
       };
-      if (!payload.ok || !payload.result) return;
+      if (!payload.ok || !payload.result) throw new Error("invalid validation response");
+      const result = payload.result;
       setValidationByContractId((current) => ({
         ...current,
-        [contract.id]: payload.result as DataContractValidationResult,
+        [contract.id]: result,
+      }));
+      recordForeignTradeValidationResult({ result, source: "data-contract" });
+    } catch {
+      setValidationErrorByContractId((current) => ({
+        ...current,
+        [contract.id]: "检查失败，请重试",
       }));
     } finally {
       setValidatingContractId(null);
@@ -1390,6 +1420,7 @@ function DataContracts({
     <section className="grid gap-4">
       {dataContracts.map((contract) => {
         const validation = validationByContractId[contract.id];
+        const validationError = validationErrorByContractId[contract.id];
         return (
           <article key={contract.id} className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
             <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1458,6 +1489,12 @@ function DataContracts({
                 {validatingContractId === contract.id ? "检查中" : "检查 CSV 表头"}
               </button>
             </div>
+
+            {validationError ? (
+              <div role="alert" className="mt-3 text-sm text-rose-200">
+                {validationError}
+              </div>
+            ) : null}
 
             {validation ? (
               <div className="mt-3 rounded-md border border-white/10 bg-slate-950/50 p-3 text-sm">

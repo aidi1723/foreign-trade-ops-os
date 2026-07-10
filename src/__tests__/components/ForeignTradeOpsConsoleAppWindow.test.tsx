@@ -2,11 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ForeignTradeOpsConsoleAppWindow } from "@/components/apps/ForeignTradeOpsConsoleAppWindow";
+import type {
+  DataContractValidationResult,
+  DataContractValidationStatus,
+} from "@/lib/foreign-trade-data-contract-validation";
 
 const workflowRunMocks = vi.hoisted(() => ({
   startWorkflowRun: vi.fn(),
   createTask: vi.fn(),
   getTasks: vi.fn(() => []),
+}));
+
+const validationRecordMocks = vi.hoisted(() => ({
+  recordForeignTradeValidationResult: vi.fn(),
 }));
 
 vi.mock("@/components/windows/AppWindowShell", () => ({
@@ -19,7 +27,12 @@ vi.mock("@/lib/workflow-runs", () => ({
   advanceWorkflowRun: vi.fn(),
   completeWorkflowRun: vi.fn(),
   getWorkflowRuns: () => [],
-  hydrateWorkflowRunsFromServer: vi.fn(() => new Promise<void>(() => undefined)),
+  hydrateWorkflowRunsFromServer: vi.fn(() => ({
+    then: (resolve: () => void) => {
+      resolve();
+      return Promise.resolve();
+    },
+  })),
   startWorkflowRun: workflowRunMocks.startWorkflowRun,
   subscribeWorkflowRuns: () => () => undefined,
 }));
@@ -27,9 +40,78 @@ vi.mock("@/lib/workflow-runs", () => ({
 vi.mock("@/lib/tasks", () => ({
   createTask: workflowRunMocks.createTask,
   getTasks: workflowRunMocks.getTasks,
-  hydrateTasksFromServer: vi.fn(() => new Promise<void>(() => undefined)),
+  hydrateTasksFromServer: vi.fn(() => ({
+    then: (resolve: () => void) => {
+      resolve();
+      return Promise.resolve();
+    },
+  })),
   subscribeTasks: () => () => undefined,
 }));
+
+vi.mock("@/lib/foreign-trade-validation-records", () => ({
+  recordForeignTradeValidationResult:
+    validationRecordMocks.recordForeignTradeValidationResult,
+}));
+
+function buildValidationResult(
+  overrides: Partial<DataContractValidationResult> = {},
+): DataContractValidationResult {
+  return {
+    ok: true,
+    status: "valid",
+    contractId: "lead",
+    contractTitle: "Lead 客户线索",
+    filePath: "/tmp/leads.csv",
+    headers: ["lead_id", "source", "company_name", "country"],
+    expectedFields: ["lead_id", "source", "company_name", "country"],
+    requiredFields: ["lead_id", "source", "company_name", "country"],
+    missingFields: [],
+    missingRequiredFields: [],
+    extraHeaders: [],
+    rowContentInspected: false,
+    message: "字段合同通过",
+    checkedAt: 1,
+    ...overrides,
+  };
+}
+
+function emptyHealthResponse() {
+  return {
+    ok: true,
+    json: async () => ({ ok: true, health: [] }),
+  };
+}
+
+function artifactHealthResponse() {
+  return {
+    ok: true,
+    json: async () => ({
+      ok: true,
+      health: [
+        {
+          artifactId: "cleaned-lead-table",
+          label: "清洗后客户表",
+          ownerModule: "客户清洗",
+          projectPath: "/Volumes/MacSSD/项目开发/外贸全流程",
+          expectedPathPattern: "artifacts/leads/*.csv",
+          expectedDirectory: "artifacts/leads",
+          status: "ready",
+          recentFiles: [
+            {
+              name: "sample.csv",
+              relativePath: "artifacts/leads/sample.csv",
+              modifiedAt: 1,
+              size: 128,
+            },
+          ],
+          message: "发现 1 个产物",
+          checkedAt: 1,
+        },
+      ],
+    }),
+  };
+}
 
 describe("ForeignTradeOpsConsoleAppWindow", () => {
   const props = {
@@ -43,9 +125,10 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
   beforeEach(() => {
     workflowRunMocks.getTasks.mockReturnValue([]);
+    validationRecordMocks.recordForeignTradeValidationResult.mockReset();
     vi.stubGlobal(
       "fetch",
-      vi.fn(() => new Promise(() => undefined)),
+      vi.fn(async () => ({ ok: false, json: async () => ({ ok: false }) })),
     );
   });
 
@@ -507,6 +590,19 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
   it("validates a recent CSV artifact and creates a non-destructive cleaning plan task", async () => {
     workflowRunMocks.createTask.mockClear();
+    const validationResult = buildValidationResult({
+      status: "invalid",
+      contractId: "cleaned-lead",
+      contractTitle: "Cleaned Lead 清洗后线索",
+      filePath: "/Volumes/MacSSD/项目开发/外贸全流程/artifacts/leads/sample.csv",
+      headers: ["lead_id", "unexpected_column"],
+      expectedFields: ["lead_id", "duplicate_key"],
+      requiredFields: ["lead_id", "duplicate_key"],
+      missingFields: ["duplicate_key"],
+      missingRequiredFields: ["duplicate_key"],
+      extraHeaders: ["unexpected_column"],
+      message: "缺少必填字段：duplicate_key",
+    });
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = input instanceof Request ? input.url : String(input);
       if (url.includes("/artifacts/health")) {
@@ -543,22 +639,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
           ok: true,
           json: async () => ({
             ok: true,
-            result: {
-              ok: true,
-              status: "invalid",
-              contractId: "cleaned-lead",
-              contractTitle: "Cleaned Lead 清洗后线索",
-              filePath: "/Volumes/MacSSD/项目开发/外贸全流程/artifacts/leads/sample.csv",
-              headers: ["lead_id", "unexpected_column"],
-              expectedFields: ["lead_id", "duplicate_key"],
-              requiredFields: ["lead_id", "duplicate_key"],
-              missingFields: ["duplicate_key"],
-              missingRequiredFields: ["duplicate_key"],
-              extraHeaders: ["unexpected_column"],
-              rowContentInspected: false,
-              message: "缺少必填字段：duplicate_key",
-              checkedAt: 1,
-            },
+            result: validationResult,
           }),
         };
       }
@@ -590,6 +671,12 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
         }),
       }),
     );
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledWith({
+      result: validationResult,
+      source: "artifact",
+      artifactId: "cleaned-lead-table",
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "生成清洗计划" }));
 
@@ -647,6 +734,14 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
   });
 
   it("validates a local CSV header against a data contract without exposing row content", async () => {
+    const validationResult = buildValidationResult({
+      status: "invalid",
+      headers: ["lead_id", "source", "company_name", "unexpected_column"],
+      missingFields: ["country"],
+      missingRequiredFields: ["country"],
+      extraHeaders: ["unexpected_column"],
+      message: "缺少必填字段：country",
+    });
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -656,22 +751,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
             ok: true,
             json: async () => ({
               ok: true,
-              result: {
-                ok: true,
-                status: "invalid",
-                contractId: "lead",
-                contractTitle: "Lead 客户线索",
-                filePath: "/tmp/leads.csv",
-                headers: ["lead_id", "source", "company_name", "unexpected_column"],
-                expectedFields: ["lead_id", "source", "company_name", "country"],
-                requiredFields: ["lead_id", "source", "company_name", "country"],
-                missingFields: ["country"],
-                missingRequiredFields: ["country"],
-                extraHeaders: ["unexpected_column"],
-                rowContentInspected: false,
-                message: "缺少必填字段：country",
-                checkedAt: 1,
-              },
+              result: validationResult,
             }),
           };
         }
@@ -702,5 +782,206 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     });
     expect(contractActions.getByText("额外字段：unexpected_column")).toBeInTheDocument();
     expect(screen.queryByText("secret")).not.toBeInTheDocument();
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledWith({
+      result: validationResult,
+      source: "data-contract",
+    });
+  });
+
+  it("records each repeated data-contract check once without recording rerenders", async () => {
+    const validationResult = buildValidationResult();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/data-contracts/validate")) {
+          return {
+            ok: true,
+            json: async () => ({ ok: true, result: validationResult }),
+          };
+        }
+        return emptyHealthResponse();
+      }),
+    );
+
+    const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
+    expect(leadContract).not.toBeNull();
+    const contractActions = within(leadContract as HTMLElement);
+    fireEvent.change(contractActions.getByLabelText("Lead 客户线索 CSV 路径"), {
+      target: { value: "  /tmp/leads.csv  " },
+    });
+
+    fireEvent.click(contractActions.getByRole("button", { name: "检查 CSV 表头" }));
+    await waitFor(() => {
+      expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/runtime/foreign-trade/data-contracts/validate",
+      expect.objectContaining({
+        body: JSON.stringify({ contractId: "lead", filePath: "/tmp/leads.csv" }),
+      }),
+    );
+
+    view.rerender(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(contractActions.getByRole("button", { name: "检查 CSV 表头" }));
+    await waitFor(() => {
+      expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(2);
+    });
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenNthCalledWith(2, {
+      result: validationResult,
+      source: "data-contract",
+    });
+  });
+
+  it.each<[DataContractValidationStatus, string, boolean]>([
+    ["warning", "发现额外字段：unexpected_column", true],
+    ["missing-file", "CSV 文件不存在", false],
+    ["blocked-path", "文件路径不在允许检查的项目目录内", false],
+    ["unsupported-file-type", "当前只支持 CSV 表头检查", false],
+    ["unknown-contract", "未知字段合同", false],
+  ])("records the formal %s validation result", async (status, message, ok) => {
+    const validationResult = buildValidationResult({ ok, status, message });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (url.includes("/data-contracts/validate")) {
+          return {
+            ok: true,
+            json: async () => ({ ok: true, result: validationResult }),
+          };
+        }
+        return emptyHealthResponse();
+      }),
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
+    expect(leadContract).not.toBeNull();
+    const contractActions = within(leadContract as HTMLElement);
+    fireEvent.change(contractActions.getByLabelText("Lead 客户线索 CSV 路径"), {
+      target: { value: "/tmp/leads.csv" },
+    });
+    fireEvent.click(contractActions.getByRole("button", { name: "检查 CSV 表头" }));
+
+    await waitFor(() => {
+      expect(contractActions.getByText(message)).toBeInTheDocument();
+    });
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledWith({
+      result: validationResult,
+      source: "data-contract",
+    });
+  });
+
+  it.each(["non-2xx", "malformed-json"] as const)(
+    "shows an artifact-local error and skips history for %s responses",
+    async (failure) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (url.includes("/artifacts/health")) return artifactHealthResponse();
+          if (url.includes("/data-contracts/validate")) {
+            if (failure === "non-2xx") {
+              return { ok: false, json: async () => ({ ok: false }) };
+            }
+            return {
+              ok: true,
+              json: async () => {
+                throw new SyntaxError("Unexpected token");
+              },
+            };
+          }
+          return emptyHealthResponse();
+        }),
+      );
+
+      render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "产物" }));
+      const inspectButton = await screen.findByRole("button", {
+        name: "检查此产物字段：artifacts/leads/sample.csv",
+      });
+      fireEvent.click(inspectButton);
+
+      expect(await screen.findByRole("alert")).toHaveTextContent("检查失败，请重试");
+      expect(validationRecordMocks.recordForeignTradeValidationResult).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["payload-not-ok", "missing-result", "fetch-reject"] as const)(
+    "shows a contract-local error and skips history for %s failures",
+    async (failure) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (!url.includes("/data-contracts/validate")) return emptyHealthResponse();
+          if (failure === "fetch-reject") throw new TypeError("network unavailable");
+          return {
+            ok: true,
+            json: async () =>
+              failure === "payload-not-ok"
+                ? { ok: false, result: buildValidationResult() }
+                : { ok: true },
+          };
+        }),
+      );
+
+      render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+      const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
+      expect(leadContract).not.toBeNull();
+      const contractActions = within(leadContract as HTMLElement);
+      fireEvent.change(contractActions.getByLabelText("Lead 客户线索 CSV 路径"), {
+        target: { value: "/tmp/leads.csv" },
+      });
+      fireEvent.click(contractActions.getByRole("button", { name: "检查 CSV 表头" }));
+
+      expect(await contractActions.findByRole("alert")).toHaveTextContent("检查失败，请重试");
+      expect(validationRecordMocks.recordForeignTradeValidationResult).not.toHaveBeenCalled();
+    },
+  );
+
+  it("clears a contract error when a new check succeeds", async () => {
+    const validationResult = buildValidationResult();
+    let validationAttempts = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (!url.includes("/data-contracts/validate")) return emptyHealthResponse();
+        validationAttempts += 1;
+        if (validationAttempts === 1) return { ok: false, json: async () => ({ ok: false }) };
+        return {
+          ok: true,
+          json: async () => ({ ok: true, result: validationResult }),
+        };
+      }),
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
+    expect(leadContract).not.toBeNull();
+    const contractActions = within(leadContract as HTMLElement);
+    fireEvent.change(contractActions.getByLabelText("Lead 客户线索 CSV 路径"), {
+      target: { value: "/tmp/leads.csv" },
+    });
+    fireEvent.click(contractActions.getByRole("button", { name: "检查 CSV 表头" }));
+    expect(await contractActions.findByRole("alert")).toHaveTextContent("检查失败，请重试");
+
+    fireEvent.click(contractActions.getByRole("button", { name: "检查 CSV 表头" }));
+    await waitFor(() => {
+      expect(contractActions.queryByRole("alert")).not.toBeInTheDocument();
+      expect(contractActions.getByText("字段合同通过")).toBeInTheDocument();
+    });
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
   });
 });
