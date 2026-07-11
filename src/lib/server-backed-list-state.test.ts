@@ -389,6 +389,64 @@ describe("server-backed list state", () => {
     expect(state.getPendingSyncCount()).toBe(1);
   });
 
+  it("backs off a queued delete when its retry receives a suppressed live item", async () => {
+    const item: Item = { id: "item-1", updatedAt: 1, value: "server" };
+    const tombstone: Tombstone = { id: item.id, updatedAt: 1, deletedAt: 1 };
+    vi.setSystemTime(0);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { item } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { tombstone } }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const state = createState();
+    await state.removeItemOnServer(item.id, item.updatedAt);
+
+    vi.setSystemTime(100);
+    await state.flushPendingOps();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(getServerBackedSyncStatus("server-backed-list-state-http-failure-test")).toMatchObject({
+      pendingCount: 1,
+      nextRetryAt: 300,
+      phase: "retrying",
+    });
+    await vi.advanceTimersByTimeAsync(199);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(state.getPendingSyncCount()).toBe(0);
+  });
+
+  it("does not reschedule a newer delete when an old retry returns a suppressed item", async () => {
+    const oldItem: Item = { id: "item-1", updatedAt: 1, value: "old" };
+    let resolveOldRetry!: (response: Response) => void;
+    const oldRetry = new Promise<Response>((resolve) => { resolveOldRetry = resolve; });
+    vi.setSystemTime(0);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockReturnValueOnce(oldRetry)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 })));
+    const state = createState();
+    await state.removeItemOnServer(oldItem.id, oldItem.updatedAt);
+    vi.setSystemTime(100);
+    const flushing = state.flushPendingOps();
+    await Promise.resolve();
+    await state.removeItemOnServer(oldItem.id, 2);
+    const newerNextRetryAt = getServerBackedSyncStatus(
+      "server-backed-list-state-http-failure-test",
+    )?.nextRetryAt;
+
+    resolveOldRetry(new Response(JSON.stringify({ data: { item: oldItem } }), { status: 200 }));
+    await flushing;
+
+    expect(state.getPendingSyncCount()).toBe(1);
+    expect(getServerBackedSyncStatus("server-backed-list-state-http-failure-test")).toMatchObject({
+      pendingCount: 1,
+      nextRetryAt: newerNextRetryAt,
+      phase: "retrying",
+    });
+  });
+
   it("lets a newer upsert replace an older queued delete", async () => {
     const newerItem: Item = { id: "item-1", updatedAt: 2, value: "new" };
     vi.setSystemTime(0);

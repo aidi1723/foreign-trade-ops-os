@@ -349,6 +349,25 @@ export function createServerBackedListState<
     });
   }
 
+  function rescheduleExpectedDelete(
+    operation: PendingSyncOperation<TItem> | undefined,
+    attempt: number,
+  ) {
+    if (
+      !operation ||
+      operation.kind !== "delete" ||
+      pendingOps.get(operation.itemId) !== operation
+    ) {
+      return false;
+    }
+    enqueuePendingOperation({
+      ...operation,
+      attempts: attempt + 1,
+      nextRetryAt: Date.now() + nextRetryDelay(attempt + 1),
+    });
+    return true;
+  }
+
   function applyTombstone(tombstone: TTombstone) {
     const next = (config.applyTombstones ?? defaultApplyTombstones)(load(), [tombstone]);
     saveLocal(next);
@@ -607,7 +626,9 @@ export function createServerBackedListState<
       }
       if (data.item) {
         if (!applyAuthoritativeLiveItem(data.item)) {
-          writeCurrentPendingStatus();
+          if (!rescheduleExpectedDelete(expectedOperation, attempt)) {
+            writeCurrentPendingStatus();
+          }
           return false;
         }
         const nextRetryAt = Math.min(
