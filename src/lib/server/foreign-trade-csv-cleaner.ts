@@ -66,6 +66,11 @@ type RowProcessorCallbacks = {
   onRow?: (row: string[]) => Promise<void> | void;
 };
 
+type DedupeTrieNode = {
+  children: Map<string, DedupeTrieNode>;
+  terminal: boolean;
+};
+
 function typedError(code: ConstructorParameters<typeof ForeignTradeCleaningError>[0], message: string) {
   return new ForeignTradeCleaningError(code, message);
 }
@@ -166,6 +171,38 @@ function buildWarnings(
   return warnings;
 }
 
+function createDedupeTrieNode(): DedupeTrieNode {
+  return { children: new Map(), terminal: false };
+}
+
+function isDuplicateTuple(root: DedupeTrieNode, values: string[]) {
+  let node = root;
+  for (const value of values) {
+    let child = node.children.get(value);
+    if (!child) {
+      child = createDedupeTrieNode();
+      node.children.set(value, child);
+    }
+    node = child;
+  }
+  if (node.terminal) return true;
+  node.terminal = true;
+  return false;
+}
+
+async function invokeWriterCallback(
+  callback: ((values: string[]) => Promise<void> | void) | undefined,
+  values: string[],
+) {
+  if (!callback) return;
+  try {
+    await callback(values);
+  } catch (error) {
+    if (error instanceof ForeignTradeCleaningError) throw error;
+    throw typedError("WRITE_FAILED", WRITE_FAILED_MESSAGE);
+  }
+}
+
 async function processForeignTradeCsv(
   input: PreviewForeignTradeCsvCleaningInput,
   callbacks: RowProcessorCallbacks = {},
@@ -204,7 +241,7 @@ async function processForeignTradeCsv(
     let duplicateRowCount = 0;
     let skippedDedupeRowCount = 0;
     const requiredEmptyCounts = Object.fromEntries(REQUIRED_FIELDS.map((field) => [field, 0]));
-    const dedupeSignatures = new Set<string>();
+    const dedupeTrie = createDedupeTrieNode();
 
     try {
       for await (const parsedRecord of parser) {
@@ -218,7 +255,7 @@ async function processForeignTradeCsv(
           const extraFields = headers.filter((header) => !TARGET_FIELD_SET.has(header));
           retainedExtraFields = normalizedRules.extraFieldMode === "retain" ? extraFields : [];
           removedExtraFields = normalizedRules.extraFieldMode === "remove" ? extraFields : [];
-          await callbacks.onHeaders?.([...TARGET_FIELDS, ...retainedExtraFields]);
+          await invokeWriterCallback(callbacks.onHeaders, [...TARGET_FIELDS, ...retainedExtraFields]);
           continue;
         }
 
@@ -238,16 +275,12 @@ async function processForeignTradeCsv(
         })) as Record<string, string>;
 
         if (normalizedRules!.dedupeEnabled) {
-          const dedupeTuple = normalizedRules!.dedupeKeys.map((key) => [key, targetValues[key]]);
-          if (dedupeTuple.some(([, value]) => value === "")) {
+          const dedupeValues = normalizedRules!.dedupeKeys.map((key) => targetValues[key]);
+          if (dedupeValues.some((value) => value === "")) {
             skippedDedupeRowCount += 1;
-          } else {
-            const signature = JSON.stringify(dedupeTuple);
-            if (dedupeSignatures.has(signature)) {
-              duplicateRowCount += 1;
-              continue;
-            }
-            dedupeSignatures.add(signature);
+          } else if (isDuplicateTuple(dedupeTrie, dedupeValues)) {
+            duplicateRowCount += 1;
+            continue;
           }
         }
 
@@ -258,7 +291,10 @@ async function processForeignTradeCsv(
           const value = record[sourceIndexes.get(header)!];
           return normalizedRules!.trimValues ? value.trim() : value;
         });
-        await callbacks.onRow?.([...TARGET_FIELDS.map((target) => targetValues[target]), ...extraValues]);
+        await invokeWriterCallback(
+          callbacks.onRow,
+          [...TARGET_FIELDS.map((target) => targetValues[target]), ...extraValues],
+        );
         outputRowCount += 1;
       }
     } catch (error) {
@@ -329,6 +365,11 @@ export async function previewForeignTradeCsvCleaning(
   return processForeignTradeCsv(input);
 }
 
+/**
+ * Writes to a caller-provided, request-owned staging path. A failed write may
+ * leave a partial destination file; the caller owns removal of its staging
+ * directory after either success or failure.
+ */
 export async function writeForeignTradeCleanedCsv(input: {
   sourceFilePath: string;
   destinationFilePath: string;

@@ -183,6 +183,41 @@ describe("inspectForeignTradeCsvSource", () => {
       createReadStreamSpy.mockRestore();
     }
   });
+
+  it("accepts a multibyte UTF-8 code point split across one-byte stream chunks", async () => {
+    const bytes = Buffer.from("lead_id\n\u4e2d\n", "utf8");
+    const sourceFilePath = await writeSource("split-utf8.csv", bytes);
+    const fileHandlePrototype = await getFileHandlePrototype(sourceFilePath);
+    const originalCreateReadStream = fileHandlePrototype.createReadStream;
+    const createReadStreamSpy = vi.spyOn(fileHandlePrototype, "createReadStream").mockImplementation(function (
+      this: FileHandle,
+      options,
+    ) {
+      return originalCreateReadStream.call(this, { ...options, highWaterMark: 1 });
+    });
+
+    try {
+      await expect(inspectForeignTradeCsvSource({
+        sourceFilePath,
+        allowedRoots: [allowedRoot],
+      })).resolves.toMatchObject({ size: bytes.length, sha256: sha256(bytes) });
+      expect(createReadStreamSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      createReadStreamSpy.mockRestore();
+    }
+  });
+
+  it("rejects an incomplete final UTF-8 code point during decoder flush", async () => {
+    const sourceFilePath = await writeSource(
+      "incomplete-utf8.csv",
+      Buffer.concat([Buffer.from("lead_id\n", "utf8"), Buffer.from([0xe4, 0xb8])]),
+    );
+
+    await expectCleaningError(
+      inspectForeignTradeCsvSource({ sourceFilePath, allowedRoots: [allowedRoot] }),
+      "UNSUPPORTED_ENCODING",
+    );
+  });
 });
 
 describe("previewForeignTradeCsvCleaning", () => {
@@ -510,5 +545,53 @@ describe("writeForeignTradeCleanedCsv", () => {
       "WRITE_FAILED",
     );
     await expect(readFile(destinationFilePath, "utf8")).resolves.toBe("do-not-overwrite");
+  });
+
+  it.each([
+    ["a synchronous invalid path", path.join("invalid\0destination.csv")],
+    ["an asynchronous directory open failure", "destination.csv"],
+  ])("classifies %s as WRITE_FAILED without exposing source values", async (failureKind, destinationName) => {
+    const sourceValue = `private-${failureKind.replaceAll(" ", "-")}`;
+    const sourceFilePath = await writeSource("write-failure-source.csv", `lead_id\n${sourceValue}\n`);
+    const destinationFilePath = path.join(allowedRoot, destinationName);
+    if (failureKind.startsWith("an asynchronous")) await mkdir(destinationFilePath);
+
+    const error = await expectCleaningError(
+      writeForeignTradeCleanedCsv({
+        sourceFilePath,
+        destinationFilePath,
+        allowedRoots: [allowedRoot],
+        rules: rules({ lead_id: "lead_id" }, { dedupeEnabled: false, dedupeKeys: [] }),
+      }),
+      "WRITE_FAILED",
+    );
+    expect(error.message).not.toContain(sourceValue);
+  });
+
+  it("preserves a late parse error and leaves any partial output only in caller-owned staging", async () => {
+    const source = "lead_id,company_name\nsafe-id,Private Customer\nmalformed,row,extra\n";
+    const sourceFilePath = await writeSource("late-malformed.csv", source);
+    const stagingDirectory = path.join(allowedRoot, "request-stage");
+    const destinationFilePath = path.join(stagingDirectory, "cleaned.csv");
+    await mkdir(stagingDirectory);
+
+    const error = await expectCleaningError(
+      writeForeignTradeCleanedCsv({
+        sourceFilePath,
+        destinationFilePath,
+        allowedRoots: [allowedRoot],
+        rules: rules(
+          { lead_id: "lead_id", normalized_company_name: "company_name" },
+          { dedupeEnabled: false, dedupeKeys: [] },
+        ),
+      }),
+      "INVALID_RULES",
+    );
+
+    expect(error.message).not.toMatch(/safe-id|Private Customer|malformed/);
+    await expect(readFile(sourceFilePath, "utf8")).resolves.toBe(source);
+    await expect(readFile(destinationFilePath)).resolves.toBeInstanceOf(Buffer);
+    expect((await readdir(stagingDirectory)).sort()).toEqual(["cleaned.csv"]);
+    expect((await readdir(allowedRoot)).sort()).toEqual(["late-malformed.csv", "request-stage"]);
   });
 });
