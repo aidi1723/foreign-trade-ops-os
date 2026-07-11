@@ -32,13 +32,15 @@ export type ForeignTradeDataContractsProps = {
   onConfigureCleaning: (record: ForeignTradeValidationRecord) => void;
 };
 
+type DataContractCardsProps = Pick<
+  ForeignTradeDataContractsProps,
+  "onCopyText" | "onCreateDataContractTask"
+>;
+
 function DataContractCards({
   onCopyText,
   onCreateDataContractTask,
-}: Pick<
-  ForeignTradeDataContractsProps,
-  "onCopyText" | "onCreateDataContractTask"
->) {
+}: DataContractCardsProps) {
   const [csvPathByContractId, setCsvPathByContractId] = useState<Record<string, string>>({});
   const [validationByContractId, setValidationByContractId] = useState<
     Record<string, DataContractValidationResult>
