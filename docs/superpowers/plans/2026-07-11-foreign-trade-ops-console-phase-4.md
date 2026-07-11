@@ -1591,11 +1591,13 @@ Confirm report/manifest contain no full source row. Remove only the synthetic in
 
 ```bash
 git diff --check
-rg -n "T[B]D|T[O]DO|F[I]XME|phase4-cleaning-source" src docs artifacts 2>/dev/null
+rg -n "T[B]D|T[O]DO|F[I]XME|phase4-cleaning-source" src docs /Volumes/MacSSD/项目开发/外贸全流程/artifacts --glob '!docs/superpowers/plans/2026-07-11-foreign-trade-ops-console-phase-4.md' 2>/dev/null
+test ! -e .tmp/phase4-cleaning-source.csv
+test -z "$(find /Volumes/MacSSD/项目开发/外贸全流程/artifacts/cleaned-leads \( -name '.tmp-cleaning-*' -o -name '*.lock' \) -print -quit 2>/dev/null)"
 git status --short --branch
 ```
 
-Expected: no whitespace errors, no incomplete markers, no synthetic files, no generated test version, and only the intentional documentation change uncommitted.
+Expected: no whitespace errors; the scan reports no unexpected incomplete markers or synthetic-source references outside this plan; the explicit fixture and server-fixed artifact temp/lock checks exit 0; no generated test version remains; and only the intentional documentation changes are uncommitted.
 
 - [ ] **Step 8: Commit Task 10**
 
