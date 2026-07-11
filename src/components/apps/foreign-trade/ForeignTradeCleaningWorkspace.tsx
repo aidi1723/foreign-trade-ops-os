@@ -28,13 +28,13 @@ export type ForeignTradeCleaningWorkspaceProps = {
   onViewArtifacts: () => void;
 };
 
-type WorkspacePhase =
-  | { kind: "editing" }
-  | { kind: "previewing" }
-  | { kind: "ready"; preview: ForeignTradeCleaningPreview }
-  | { kind: "writing"; preview: ForeignTradeCleaningPreview }
-  | { kind: "success"; result: ForeignTradeCleaningExecutionResult }
-  | { kind: "error"; rules: ForeignTradeCleaningRuleSet; preview?: ForeignTradeCleaningPreview; code: ForeignTradeCleaningErrorCode; message: string };
+export type WorkspaceState =
+  | { phase: "editing"; rules: ForeignTradeCleaningRuleSet }
+  | { phase: "previewing"; rules: ForeignTradeCleaningRuleSet }
+  | { phase: "ready"; rules: ForeignTradeCleaningRuleSet; preview: ForeignTradeCleaningPreview }
+  | { phase: "writing"; rules: ForeignTradeCleaningRuleSet; preview: ForeignTradeCleaningPreview }
+  | { phase: "success"; result: ForeignTradeCleaningExecutionResult }
+  | { phase: "error"; rules: ForeignTradeCleaningRuleSet; preview?: ForeignTradeCleaningPreview; code: ForeignTradeCleaningErrorCode; message: string };
 
 const targetContract = (() => {
   const contract = dataContracts.find((item) => item.id === "cleaned-lead");
@@ -72,8 +72,10 @@ export function ForeignTradeCleaningWorkspace({
   onViewArtifacts,
 }: ForeignTradeCleaningWorkspaceProps) {
   const [activeRecord, setActiveRecord] = useState(incomingRecord);
-  const [rules, setRules] = useState(() => buildDefaultForeignTradeCleaningRules(incomingRecord.headers));
-  const [phase, setPhase] = useState<WorkspacePhase>({ kind: "editing" });
+  const [state, setState] = useState<WorkspaceState>(() => ({
+    phase: "editing",
+    rules: buildDefaultForeignTradeCleaningRules(incomingRecord.headers),
+  }));
   const [dialogOpen, setDialogOpen] = useState(false);
   const mountedRef = useRef(true);
   const requestSequenceRef = useRef(0);
@@ -103,38 +105,44 @@ export function ForeignTradeCleaningWorkspace({
   }, [stopWritingNotification]);
 
   useEffect(() => {
-    if (incomingRecord.id === activeRecord.id || phase.kind === "writing") return;
+    if (incomingRecord.id === activeRecord.id || state.phase === "writing") return;
     requestSequenceRef.current += 1;
     controllerRef.current?.abort();
     setActiveRecord(incomingRecord);
-    setRules(buildDefaultForeignTradeCleaningRules(incomingRecord.headers));
-    setPhase({ kind: "editing" });
+    setState({
+      phase: "editing",
+      rules: buildDefaultForeignTradeCleaningRules(incomingRecord.headers),
+    });
     setDialogOpen(false);
-  }, [activeRecord.id, incomingRecord, phase.kind]);
+  }, [activeRecord.id, incomingRecord, state.phase]);
 
   const validation = useMemo(
-    () => validateForeignTradeCleaningRules(rules, activeRecord.headers),
-    [activeRecord.headers, rules],
+    () => state.phase === "success"
+      ? null
+      : validateForeignTradeCleaningRules(state.rules, activeRecord.headers),
+    [activeRecord.headers, state],
   );
-  const writing = phase.kind === "writing";
+  const writing = state.phase === "writing";
 
   const editRules = (update: (current: ForeignTradeCleaningRuleSet) => ForeignTradeCleaningRuleSet) => {
     if (writing) return;
     requestSequenceRef.current += 1;
     controllerRef.current?.abort();
-    setRules(update);
-    setPhase({ kind: "editing" });
+    setState((current) => current.phase === "success" || current.phase === "writing"
+      ? current
+      : { phase: "editing", rules: update(current.rules) });
     setDialogOpen(false);
   };
 
   const previewRules = async () => {
-    if (phase.kind === "previewing" || writing || !validation.ok) return;
+    if (state.phase === "previewing" || writing || !validation?.ok) return;
+    const requestRules = validation.rules;
     const requestSequence = requestSequenceRef.current + 1;
     requestSequenceRef.current = requestSequence;
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    setPhase({ kind: "previewing" });
+    setState({ phase: "previewing", rules: requestRules });
     try {
       const response = await fetch("/api/runtime/foreign-trade/cleaning/preview", {
         method: "POST",
@@ -143,34 +151,35 @@ export function ForeignTradeCleaningWorkspace({
           sourceValidationRecordId: activeRecord.id,
           sourceFilePath: activeRecord.filePath,
           targetContractId: "cleaned-lead",
-          rules: validation.rules,
+          rules: requestRules,
         }),
         signal: controller.signal,
       });
       const payload: unknown = await response.json();
       if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (response.ok && payload && typeof payload === "object" && (payload as { ok?: unknown }).ok === true && isForeignTradeCleaningPreview((payload as { preview?: unknown }).preview)) {
-        setPhase({ kind: "ready", preview: (payload as { preview: ForeignTradeCleaningPreview }).preview });
+        setState({ phase: "ready", rules: requestRules, preview: (payload as { preview: ForeignTradeCleaningPreview }).preview });
       } else {
         const error = safeApiError(payload);
-        setPhase({ kind: "error", rules, code: error.code, message: error.message });
+        setState({ phase: "error", rules: requestRules, code: error.code, message: error.message });
       }
     } catch (error) {
       if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
-      setPhase({ kind: "error", rules, code: "WRITE_FAILED", message: "操作失败，请重试" });
+      setState({ phase: "error", rules: requestRules, code: "WRITE_FAILED", message: "操作失败，请重试" });
     }
   };
 
   const execute = async () => {
-    if (phase.kind !== "ready") return;
-    const executionPreview = phase.preview;
+    if (state.phase !== "ready") return;
+    const executionPreview = state.preview;
+    const executionRules = state.rules;
     const requestSequence = requestSequenceRef.current + 1;
     requestSequenceRef.current = requestSequence;
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
     setDialogOpen(false);
-    setPhase({ kind: "writing", preview: executionPreview });
+    setState({ phase: "writing", rules: executionRules, preview: executionPreview });
     writingNotifiedRef.current = true;
     onWritingChangeRef.current(true);
     try {
@@ -191,23 +200,23 @@ export function ForeignTradeCleaningWorkspace({
       if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (response.ok && payload && typeof payload === "object" && (payload as { ok?: unknown }).ok === true && isForeignTradeCleaningExecutionResult((payload as { result?: unknown }).result)) {
         const executionResult = (payload as { result: ForeignTradeCleaningExecutionResult }).result;
-        setPhase({ kind: "success", result: executionResult });
+        setState({ phase: "success", result: executionResult });
         stopWritingNotification();
         onCreated(executionResult);
       } else {
         const error = safeApiError(payload);
-        setPhase({ kind: "error", rules, preview: executionPreview, code: error.code, message: error.message });
+        setState({ phase: "error", rules: executionRules, preview: executionPreview, code: error.code, message: error.message });
         stopWritingNotification();
       }
     } catch {
       if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
-      setPhase({ kind: "error", rules, preview: executionPreview, code: "WRITE_FAILED", message: "操作失败，请重试" });
+      setState({ phase: "error", rules: executionRules, preview: executionPreview, code: "WRITE_FAILED", message: "操作失败，请重试" });
       stopWritingNotification();
     }
   };
 
-  if (phase.kind === "success") {
-    const { result } = phase;
+  if (state.phase === "success") {
+    const { result } = state;
     const paths = [
       ["CSV 文件", result.csvFilePath],
       ["报告", result.reportFilePath],
@@ -241,7 +250,17 @@ export function ForeignTradeCleaningWorkspace({
     );
   }
 
-  const currentPreview = phase.kind === "ready" || phase.kind === "writing" ? phase.preview : phase.kind === "error" ? phase.preview : undefined;
+  const rules = state.rules;
+  const currentPreview = state.phase === "ready" || state.phase === "writing" ? state.preview : state.phase === "error" ? state.preview : undefined;
+  const previewStatus = state.phase === "editing" ? null : state.phase === "previewing"
+    ? { label: "预览中", tone: "info" as const }
+    : state.phase === "ready"
+      ? state.preview.warnings.length > 0
+        ? { label: "预览就绪（有警告）", tone: "warning" as const }
+        : { label: "预览就绪", tone: "success" as const }
+      : state.phase === "writing"
+        ? { label: "正在生成文件", tone: "info" as const }
+        : { label: "处理失败", tone: "danger" as const };
   return (
     <section aria-labelledby="cleaning-workspace-heading" className="w-full rounded-lg border border-white/10 bg-white/[0.04] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -276,12 +295,17 @@ export function ForeignTradeCleaningWorkspace({
           </fieldset>
           <label className="mt-4 flex items-center gap-2 text-sm text-zinc-200"><input type="checkbox" disabled={writing} checked={rules.dedupeEnabled} onChange={(event) => editRules((current) => ({ ...current, dedupeEnabled: event.target.checked }))} />按目标字段去重</label>
           {rules.dedupeEnabled ? <div className="mt-2 grid gap-2 sm:grid-cols-2">{targetContract.fields.map((field) => <label key={field.key} className="flex min-w-0 items-center gap-2 text-xs text-zinc-300"><input type="checkbox" disabled={writing} aria-label={`去重键：${field.key}`} checked={rules.dedupeKeys.includes(field.key)} onChange={(event) => editRules((current) => ({ ...current, dedupeKeys: event.target.checked ? [...current.dedupeKeys, field.key] : current.dedupeKeys.filter((key) => key !== field.key) }))} /><span className="break-all font-mono">{field.key}</span></label>)}</div> : null}
-          {!validation.ok ? <p role="alert" className="mt-2 text-sm text-amber-200">启用去重时至少选择一个目标字段</p> : null}
+          {validation && !validation.ok ? <p role="alert" className="mt-2 text-sm text-amber-200">启用去重时至少选择一个目标字段</p> : null}
         </section>
 
         <section aria-labelledby="cleaning-preview-heading" className="min-w-0 border-t border-white/10 pt-3">
           <h3 id="cleaning-preview-heading" className="text-sm font-semibold text-white">预览与执行</h3>
-          {phase.kind === "previewing" ? <p role="status" className="mt-3 text-sm text-cyan-100">正在预览</p> : null}
+          {previewStatus ? (
+            <div role={state.phase === "error" ? "alert" : "status"} className="mt-3">
+              <ForeignTradeStatusBadge tone={previewStatus.tone}>{previewStatus.label}</ForeignTradeStatusBadge>
+              {state.phase === "error" ? <div className="mt-3 rounded-md border border-rose-400/25 bg-rose-400/10 p-3 text-sm text-rose-100"><div className="font-mono">{state.code}</div><p className="mt-1">{state.message}</p><p className="mt-1 text-rose-200/80">请检查源文件和规则后重试。</p></div> : null}
+            </div>
+          ) : null}
           {currentPreview ? <div className="mt-3 space-y-2 text-sm text-zinc-300">
             <p>输入 {currentPreview.inputRowCount} 行，输出 {currentPreview.outputRowCount} 行</p>
             <p>重复记录：{currentPreview.duplicateRowCount} 行</p>
@@ -292,15 +316,14 @@ export function ForeignTradeCleaningWorkspace({
             <p>必填空值：{Object.entries(currentPreview.requiredEmptyCounts).map(([key, count]) => `${key} ${count}`).join("、") || "无"}</p>
             <p>警告：{currentPreview.warnings.map((warning) => warning.message).join("；") || "无"}</p>
           </div> : <p className="mt-3 text-sm text-zinc-500">调整规则后先生成聚合预览。</p>}
-          {phase.kind === "error" ? <div role="alert" className="mt-4 rounded-md border border-rose-400/25 bg-rose-400/10 p-3 text-sm text-rose-100"><div className="font-mono">{phase.code}</div><p className="mt-1">{phase.message}</p><p className="mt-1 text-rose-200/80">请检查源文件和规则后重试。</p></div> : null}
           <div className="mt-4 flex flex-wrap gap-2">
-            {phase.kind === "error" && phase.code === "INPUT_CHANGED" ? <button type="button" onClick={() => void previewRules()} className={`${buttonClass} border-cyan-300/30 bg-cyan-300/10 text-cyan-100`}>重新预览</button> : <button type="button" disabled={!validation.ok || phase.kind === "previewing" || writing} onClick={() => void previewRules()} className={`${buttonClass} border-cyan-300/30 bg-cyan-300/10 text-cyan-100`}>预览清洗结果</button>}
-            {phase.kind === "ready" ? <button type="button" onClick={() => setDialogOpen(true)} className={`${buttonClass} border-emerald-300/30 bg-emerald-300/10 text-emerald-100`}>生成新文件</button> : null}
+            {state.phase === "error" && state.code === "INPUT_CHANGED" ? <button type="button" onClick={() => void previewRules()} className={`${buttonClass} border-cyan-300/30 bg-cyan-300/10 text-cyan-100`}>重新预览</button> : <button type="button" disabled={!validation?.ok || state.phase === "previewing" || writing} onClick={() => void previewRules()} className={`${buttonClass} border-cyan-300/30 bg-cyan-300/10 text-cyan-100`}>预览清洗结果</button>}
+            {state.phase === "ready" ? <button type="button" onClick={() => setDialogOpen(true)} className={`${buttonClass} border-emerald-300/30 bg-emerald-300/10 text-emerald-100`}>生成新文件</button> : null}
             <button type="button" disabled={writing} onClick={() => onSavePlan(activeRecord)} className={`${buttonClass} border-white/15 bg-white/5 text-zinc-200`}><Save className="h-4 w-4" />保存为清洗计划</button>
           </div>
         </section>
       </div>
-      {phase.kind === "ready" ? <ForeignTradeCleaningConfirmDialog open={dialogOpen} sourceFilePath={activeRecord.filePath} outputRootLabel="artifacts/cleaned-leads/<新版本>/" preview={phase.preview} onCancel={() => setDialogOpen(false)} onConfirm={() => void execute()} submitting={false} /> : null}
+      {state.phase === "ready" ? <ForeignTradeCleaningConfirmDialog open={dialogOpen} sourceFilePath={activeRecord.filePath} outputRootLabel="artifacts/cleaned-leads/<新版本>/" preview={state.preview} onCancel={() => setDialogOpen(false)} onConfirm={() => void execute()} submitting={false} /> : null}
     </section>
   );
 }

@@ -157,6 +157,8 @@ describe("ForeignTradeCleaningWorkspace", () => {
     const previewButton = screen.getByRole("button", { name: "预览清洗结果" });
     fireEvent.click(previewButton);
     expect(previewButton).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("预览中");
+    expect(screen.getByText("预览中")).toHaveClass("border-cyan-400/25");
     fireEvent.click(previewButton);
     expect(fetch).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalledWith("/api/runtime/foreign-trade/cleaning/preview", expect.objectContaining({
@@ -171,13 +173,29 @@ describe("ForeignTradeCleaningWorkspace", () => {
     }));
     await act(async () => pending.resolve(await response({ ok: true, preview: preview() })));
     expect(await screen.findByText("输入 4 行，输出 3 行")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("预览就绪（有警告）");
+    expect(screen.getByText("预览就绪（有警告）")).toHaveClass("border-amber-400/25");
     expect(screen.getByRole("button", { name: "生成新文件" })).toBeEnabled();
     fireEvent.click(screen.getByRole("radio", { name: "移除额外字段" }));
     expect(screen.queryByText("输入 4 行，输出 3 行")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "生成新文件" })).not.toBeInTheDocument();
   });
 
-  it("rejects malformed raw-row preview data and ignores stale responses", async () => {
+  it("rejects raw rows from the current preview response without rendering sensitive values", async () => {
+    vi.mocked(fetch).mockImplementationOnce(() => response({
+      ok: true,
+      preview: { ...preview(), rawRows: ["SECRET-CELL"] },
+    }) as never);
+    render(<ForeignTradeCleaningWorkspace {...props()} />);
+    fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
+    expect(await screen.findByText("WRITE_FAILED")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("处理失败");
+    expect(screen.getByText("处理失败")).toHaveClass("border-rose-400/25");
+    expect(screen.queryByText("输入 4 行，输出 3 行")).not.toBeInTheDocument();
+    expect(screen.queryByText("SECRET-CELL")).not.toBeInTheDocument();
+  });
+
+  it("ignores a stale preview after rules change and a newer preview succeeds", async () => {
     const first = deferred<any>();
     const second = deferred<any>();
     vi.mocked(fetch).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
@@ -187,9 +205,19 @@ describe("ForeignTradeCleaningWorkspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
     await act(async () => second.resolve(await response({ ok: true, preview: preview({ inputRowCount: 8 }) })));
     expect(await screen.findByText("输入 8 行，输出 3 行")).toBeInTheDocument();
-    await act(async () => first.resolve(await response({ ok: true, preview: { ...preview(), rawRows: ["SECRET-CELL"] } })));
+    await act(async () => first.resolve(await response({ ok: true, preview: preview({ inputRowCount: 99 }) })));
     expect(screen.getByText("输入 8 行，输出 3 行")).toBeInTheDocument();
-    expect(screen.queryByText("SECRET-CELL")).not.toBeInTheDocument();
+    expect(screen.queryByText("输入 99 行，输出 3 行")).not.toBeInTheDocument();
+  });
+
+  it("shows a success ready status when the preview has no warnings", async () => {
+    vi.mocked(fetch).mockImplementationOnce(() => response({
+      ok: true,
+      preview: preview({ warnings: [] }),
+    }) as never);
+    render(<ForeignTradeCleaningWorkspace {...props()} />);
+    fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
+    expect(await screen.findByText("预览就绪")).toHaveClass("border-emerald-400/25");
   });
 
   it("confirms exact execute body, locks writes, and shows success actions once", async () => {
@@ -218,6 +246,8 @@ describe("ForeignTradeCleaningWorkspace", () => {
       }),
     }));
     expect(p.onWritingChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByRole("status")).toHaveTextContent("正在生成文件");
+    expect(screen.getByText("正在生成文件")).toHaveClass("border-cyan-400/25");
     expect(screen.getByRole("button", { name: "关闭清洗工作区" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "保存为清洗计划" })).toBeDisabled();
     await act(async () => write.resolve(await response({ ok: true, result: result() })));
@@ -253,6 +283,9 @@ describe("ForeignTradeCleaningWorkspace", () => {
     expect(screen.getByRole("radio", { name: "移除额外字段" })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "重新预览" }));
     expect(await screen.findByText("输入 9 行，输出 3 行")).toBeInTheDocument();
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[2]?.[1]?.body))).toMatchObject({
+      rules: { extraFieldMode: "remove" },
+    });
   });
 
   it("aborts pending requests and balances writing callback on unmount", async () => {
@@ -311,28 +344,59 @@ describe("ForeignTradeDataContracts cleaning action", () => {
     onConfigureCleaning: vi.fn(),
   });
 
-  it("shows only the configure icon for eligible lead anomalies", () => {
-    const eligible = record({ id: "eligible-lead" });
-    const p = historyProps([eligible]);
+  it("shows configure only for valid, warning, and invalid lead contract anomalies", () => {
+    const eligible = (["lead", "cleaned-lead"] as const).flatMap((contractId) =>
+      (["valid", "warning", "invalid"] as const).map((status) =>
+        record({ id: `${contractId}-${status}`, contractId, status }),
+      ),
+    );
+    const p = historyProps(eligible);
     render(<ForeignTradeDataContracts {...p} />);
-    const configure = screen.getByRole("button", { name: "配置清洗：eligible-lead" });
-    expect(configure).toHaveAttribute("title", "配置清洗");
-    expect(configure.querySelector("svg")).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "为 eligible-lead 生成清洗计划" })).not.toBeInTheDocument();
-    fireEvent.click(configure);
-    expect(p.onConfigureCleaning).toHaveBeenCalledWith(eligible);
+    eligible.forEach((item) => {
+      const configure = screen.getByRole("button", { name: `配置清洗：${item.id}` });
+      expect(configure).toHaveAttribute("title", "配置清洗");
+      expect(configure.querySelector("svg")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: `为 ${item.id} 生成清洗计划` })).not.toBeInTheDocument();
+      fireEvent.click(configure);
+      expect(p.onConfigureCleaning).toHaveBeenCalledWith(item);
+    });
+    expect(p.onConfigureCleaning).toHaveBeenCalledTimes(6);
     expect(p.onCreateCleaningPlanTask).not.toHaveBeenCalled();
   });
 
-  it("keeps the existing plan action for other contracts and ineligible statuses", () => {
+  it("shows no cleaning action for anomaly-free formal cleaning contracts", () => {
+    const records = (["lead", "cleaned-lead"] as const).map((contractId) => record({
+      id: `clean-${contractId}`,
+      contractId,
+      status: "valid",
+      missingRequiredFields: [],
+      extraHeaders: [],
+    }));
+    render(<ForeignTradeDataContracts {...historyProps(records)} />);
+    records.forEach((item) => {
+      expect(screen.queryByRole("button", { name: `配置清洗：${item.id}` })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: `为 ${item.id} 生成清洗计划` })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: `删除校验记录：${item.id}` })).toBeInTheDocument();
+    });
+  });
+
+  it("does not configure anomalous cleaning contracts with ineligible statuses", () => {
+    const records = (["missing-file", "blocked-path", "unsupported-file-type", "unknown-contract"] as const)
+      .map((status) => record({ id: `lead-${status}`, status }));
+    render(<ForeignTradeDataContracts {...historyProps(records)} />);
+    records.forEach((item) => {
+      expect(screen.queryByRole("button", { name: `配置清洗：${item.id}` })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: `为 ${item.id} 生成清洗计划` })).toBeInTheDocument();
+    });
+  });
+
+  it("keeps the existing plan action for other anomalous contracts", () => {
     const other = record({ id: "other-contract", contractId: "intelligence-result" });
-    const blocked = record({ id: "blocked-lead", status: "blocked-path" });
-    const p = historyProps([other, blocked]);
+    const p = historyProps([other]);
     render(<ForeignTradeDataContracts {...p} />);
     expect(screen.queryByRole("button", { name: "配置清洗：other-contract" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "配置清洗：blocked-lead" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "为 other-contract 生成清洗计划" }));
-    fireEvent.click(screen.getByRole("button", { name: "为 blocked-lead 生成清洗计划" }));
-    expect(p.onCreateCleaningPlanTask).toHaveBeenCalledTimes(2);
+    expect(p.onCreateCleaningPlanTask).toHaveBeenCalledTimes(1);
+    expect(p.onCreateCleaningPlanTask).toHaveBeenCalledWith(other);
   });
 });
