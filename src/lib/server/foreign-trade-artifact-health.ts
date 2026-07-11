@@ -5,6 +5,7 @@ import {
   artifactTypes,
   foreignTradeProjects,
   type ArtifactType,
+  type CleaningBundleFileName,
 } from "@/lib/foreign-trade-workflows";
 
 export type ForeignTradeArtifactHealthStatus =
@@ -37,6 +38,7 @@ export type InspectForeignTradeArtifactHealthOptions = {
   artifacts?: ArtifactType[];
   projectPathByOwnerModule?: Record<string, string>;
   now?: () => number;
+  onVersionInventoryScan?: (basePath: string) => void;
 };
 
 const defaultProjectPathByOwnerModule = {
@@ -49,7 +51,11 @@ const defaultProjectPathByOwnerModule = {
   "阿里国际站运营": projectPath("alibaba-ops"),
 };
 
-const CLEANING_BUNDLE_FILES = ["cleaned-leads.csv", "report.md", "manifest.json"] as const;
+const CLEANING_BUNDLE_FILES: readonly CleaningBundleFileName[] = [
+  "cleaned-leads.csv",
+  "report.md",
+  "manifest.json",
+];
 const VERSION_DIRECTORY_PATTERN = /^\d{8}-\d{6}(?:-\d+)?$/;
 
 function projectPath(projectId: string) {
@@ -76,9 +82,19 @@ function expectedDirectoryFromPattern(pattern: string) {
   return slashBeforeWildcard === -1 ? "" : normalized.slice(0, slashBeforeWildcard);
 }
 
-function extensionFromPattern(pattern: string) {
-  const match = pattern.match(/\*\.([a-z0-9]+)$/i);
-  return match ? `.${match[1].toLowerCase()}` : "";
+function basenameMatcherFromPattern(pattern: string) {
+  const basenamePattern = path.posix.basename(pattern.replace(/\\/g, "/"));
+  let expression = "^";
+  for (const character of basenamePattern) {
+    if (character === "*") {
+      expression += ".*";
+    } else if (character === "?") {
+      expression += ".";
+    } else {
+      expression += character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    }
+  }
+  return new RegExp(`${expression}$`, "i");
 }
 
 function resolveProjectPath(ownerModule: string, projectPathByOwnerModule: Record<string, string>) {
@@ -101,15 +117,19 @@ function buildMessage(
 
 async function listRecentFiles(projectPath: string, expectedDirectory: string, pattern: string) {
   const directoryPath = path.join(projectPath, expectedDirectory);
-  const requiredExtension = extensionFromPattern(pattern);
+  const basenameMatcher = basenameMatcherFromPattern(pattern);
   const entries = await readdir(directoryPath, { withFileTypes: true });
   const files = await Promise.all(
     entries.map(async (entry) => {
+      if (!entry.isFile() || !basenameMatcher.test(entry.name)) return null;
       const fullPath = path.join(directoryPath, entry.name);
-      const fileStat = await stat(fullPath);
-      if (requiredExtension && (!entry.isFile() || !entry.name.toLowerCase().endsWith(requiredExtension))) {
+      let fileStat;
+      try {
+        fileStat = await lstat(fullPath);
+      } catch {
         return null;
       }
+      if (fileStat.isSymbolicLink() || !fileStat.isFile()) return null;
       return {
         name: entry.name,
         relativePath: path.relative(projectPath, fullPath).split(path.sep).join("/"),
@@ -177,23 +197,34 @@ async function regularNonSymlinkFile(filePath: string) {
   }
 }
 
-async function listRecentVersionedFiles(
+type VersionInventory = Record<CleaningBundleFileName, ForeignTradeArtifactFile[]>;
+
+function emptyVersionInventory(): VersionInventory {
+  return {
+    "cleaned-leads.csv": [],
+    "report.md": [],
+    "manifest.json": [],
+  };
+}
+
+async function scanVersionInventory(
   projectPath: string,
   baseDirectory: string,
-  fileName: string,
+  onScan?: (basePath: string) => void,
 ) {
-  if (!isSafeRelativePath(fileName, false)) return [];
+  const inventory = emptyVersionInventory();
   const resolvedBase = await resolveVersionBase(projectPath, baseDirectory);
-  if (!resolvedBase) return [];
+  if (!resolvedBase) return inventory;
 
   let entries;
   try {
+    onScan?.(resolvedBase.basePath);
     entries = await readdir(resolvedBase.basePath, { withFileTypes: true });
   } catch {
-    return [];
+    return inventory;
   }
 
-  const files = await Promise.all(
+  const versions = await Promise.all(
     entries.map(async (entry) => {
       if (!entry.isDirectory() || !VERSION_DIRECTORY_PATTERN.test(entry.name)) return null;
 
@@ -216,26 +247,27 @@ async function listRecentVersionedFiles(
       );
       if (bundleStats.some((fileStat) => fileStat === null)) return null;
 
-      const requestedIndex = CLEANING_BUNDLE_FILES.indexOf(
-        fileName as (typeof CLEANING_BUNDLE_FILES)[number],
-      );
-      if (requestedIndex === -1) return null;
-      const fileStat = bundleStats[requestedIndex];
-      if (!fileStat) return null;
-      const fullPath = path.join(versionPath, fileName);
-      return {
-        name: fileName,
-        relativePath: path.relative(projectPath, fullPath).split(path.sep).join("/"),
-        modifiedAt: fileStat.mtimeMs,
-        size: fileStat.size,
-      };
+      return CLEANING_BUNDLE_FILES.map((fileName, index) => {
+        const fileStat = bundleStats[index];
+        if (!fileStat) return null;
+        const fullPath = path.join(versionPath, fileName);
+        return {
+          name: fileName,
+          relativePath: path.relative(projectPath, fullPath).split(path.sep).join("/"),
+          modifiedAt: fileStat.mtimeMs,
+          size: fileStat.size,
+        };
+      }).filter((file): file is NonNullable<typeof file> => file !== null);
     }),
   );
 
-  return files
-    .filter((file): file is ForeignTradeArtifactFile => Boolean(file))
-    .sort(compareRecentFiles)
-    .slice(0, 5);
+  for (const version of versions) {
+    if (!version) continue;
+    for (const file of version) {
+      inventory[file.name].push(file);
+    }
+  }
+  return inventory;
 }
 
 export async function inspectForeignTradeArtifactHealth(
@@ -247,6 +279,32 @@ export async function inspectForeignTradeArtifactHealth(
     ...(options.projectPathByOwnerModule ?? {}),
   };
   const now = options.now ?? Date.now;
+  const directoryAvailability = new Map<string, Promise<boolean>>();
+  const versionInventories = new Map<string, Promise<VersionInventory>>();
+
+  function directoryIsAvailable(directoryPath: string) {
+    const cacheKey = path.resolve(directoryPath);
+    let availability = directoryAvailability.get(cacheKey);
+    if (!availability) {
+      availability = isDirectory(directoryPath);
+      directoryAvailability.set(cacheKey, availability);
+    }
+    return availability;
+  }
+
+  function versionInventory(projectPath: string, baseDirectory: string) {
+    const cacheKey = JSON.stringify([path.resolve(projectPath), baseDirectory]);
+    let inventory = versionInventories.get(cacheKey);
+    if (!inventory) {
+      inventory = scanVersionInventory(
+        projectPath,
+        baseDirectory,
+        options.onVersionInventoryScan,
+      );
+      versionInventories.set(cacheKey, inventory);
+    }
+    return inventory;
+  }
 
   return Promise.all(
     artifacts.map(async (artifact) => {
@@ -265,7 +323,7 @@ export async function inspectForeignTradeArtifactHealth(
         checkedAt,
       };
 
-      if (!projectPath || !(await isDirectory(projectPath))) {
+      if (!projectPath || !(await directoryIsAvailable(projectPath))) {
         return {
           ...base,
           status: "missing-project",
@@ -288,7 +346,7 @@ export async function inspectForeignTradeArtifactHealth(
       }
 
       const directoryPath = path.join(projectPath, expectedDirectory);
-      if (!(await isDirectory(directoryPath))) {
+      if (!(await directoryIsAvailable(directoryPath))) {
         return {
           ...base,
           status: "missing-directory",
@@ -297,13 +355,19 @@ export async function inspectForeignTradeArtifactHealth(
         };
       }
 
-      const recentFiles = artifact.discovery?.kind === "versioned-file"
-        ? await listRecentVersionedFiles(
-            projectPath,
-            artifact.discovery.baseDirectory,
-            artifact.discovery.fileName,
-          )
-        : await listRecentFiles(projectPath, expectedDirectory, artifact.expectedPathPattern);
+      let recentFiles: ForeignTradeArtifactFile[];
+      if (artifact.discovery?.kind === "versioned-file") {
+        const inventory = await versionInventory(projectPath, artifact.discovery.baseDirectory);
+        recentFiles = [...inventory[artifact.discovery.fileName]]
+          .sort(compareRecentFiles)
+          .slice(0, 5);
+      } else {
+        recentFiles = await listRecentFiles(
+          projectPath,
+          expectedDirectory,
+          artifact.expectedPathPattern,
+        );
+      }
       const status = recentFiles.length > 0 ? "ready" : "empty";
       return {
         ...base,

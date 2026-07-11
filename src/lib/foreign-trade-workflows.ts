@@ -58,9 +58,11 @@ export type ApprovalRule = {
   reason: string;
 };
 
+export type CleaningBundleFileName = "cleaned-leads.csv" | "report.md" | "manifest.json";
+
 export type ArtifactDiscovery =
   | { kind: "flat-pattern" }
-  | { kind: "versioned-file"; baseDirectory: string; fileName: string };
+  | { kind: "versioned-file"; baseDirectory: string; fileName: CleaningBundleFileName };
 
 export type ArtifactType = {
   id: string;

@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 
 import { inspectForeignTradeArtifactHealth } from "@/lib/server/foreign-trade-artifact-health";
-import { artifactTypes, type ArtifactType } from "@/lib/foreign-trade-workflows";
+import {
+  artifactTypes,
+  type ArtifactType,
+  type CleaningBundleFileName,
+} from "@/lib/foreign-trade-workflows";
 
 let tmpDir: string;
 
@@ -29,7 +33,7 @@ function artifact(input: Partial<ArtifactType>): ArtifactType {
 
 const cleaningFiles = ["cleaned-leads.csv", "report.md", "manifest.json"] as const;
 
-function versionedArtifact(id: string, fileName: string): ArtifactType {
+function versionedArtifact(id: string, fileName: CleaningBundleFileName): ArtifactType {
   return artifact({
     id,
     ownerModule: "Sample Owner",
@@ -60,8 +64,14 @@ async function createCompleteVersion(
 describe("foreign trade artifact health", () => {
   it("lists recent matching files from the expected artifact directory", async () => {
     await mkdir(path.join(tmpDir, "artifacts", "reports"), { recursive: true });
-    await writeFile(path.join(tmpDir, "artifacts", "reports", "first-duplicate.md"), "first");
+    await writeFile(path.join(tmpDir, "artifacts", "reports", "customer-duplicate-review.md"), "first");
+    await writeFile(path.join(tmpDir, "artifacts", "reports", "general.md"), "general");
     await writeFile(path.join(tmpDir, "artifacts", "reports", "ignore.csv"), "ignore");
+    await mkdir(path.join(tmpDir, "artifacts", "reports", "folder-duplicate.md"));
+    await symlink(
+      path.join(tmpDir, "artifacts", "reports", "general.md"),
+      path.join(tmpDir, "artifacts", "reports", "linked-duplicate.md"),
+    );
 
     const [health] = await inspectForeignTradeArtifactHealth({
       artifacts: [
@@ -87,10 +97,29 @@ describe("foreign trade artifact health", () => {
     });
     expect(health.recentFiles).toEqual([
       expect.objectContaining({
-        name: "first-duplicate.md",
-        relativePath: "artifacts/reports/first-duplicate.md",
+        name: "customer-duplicate-review.md",
+        relativePath: "artifacts/reports/customer-duplicate-review.md",
       }),
     ]);
+  });
+
+  it("treats regex punctuation in flat patterns as literal text", async () => {
+    await mkdir(path.join(tmpDir, "artifacts", "reports"), { recursive: true });
+    await writeFile(path.join(tmpDir, "artifacts", "reports", "report.v1+final.md"), "match");
+    await writeFile(path.join(tmpDir, "artifacts", "reports", "reportXv111final.md"), "ignore");
+
+    const [health] = await inspectForeignTradeArtifactHealth({
+      artifacts: [
+        artifact({
+          ownerModule: "Sample Owner",
+          expectedPathPattern: "artifacts/reports/report.v1+*.md",
+          discovery: { kind: "flat-pattern" },
+        }),
+      ],
+      projectPathByOwnerModule: { "Sample Owner": tmpDir },
+    });
+
+    expect(health.recentFiles.map((file) => file.name)).toEqual(["report.v1+final.md"]);
   });
 
   it("marks missing project paths and missing artifact directories without creating them", async () => {
@@ -185,6 +214,39 @@ describe("foreign trade artifact health", () => {
     }
   });
 
+  it("shares one complete-bundle inventory per base and refreshes it on the next inspection", async () => {
+    let inventoryScans = 0;
+    const artifacts = [
+      versionedArtifact("cleaned-lead-table", "cleaned-leads.csv"),
+      versionedArtifact("cleaning-report", "report.md"),
+      versionedArtifact("cleaning-manifest", "manifest.json"),
+    ];
+    await createCompleteVersion(tmpDir, "20260711-110000", 1_000);
+
+    const firstHealth = await inspectForeignTradeArtifactHealth({
+      artifacts,
+      projectPathByOwnerModule: { "Sample Owner": tmpDir },
+      onVersionInventoryScan: () => {
+        inventoryScans += 1;
+      },
+    });
+
+    expect(firstHealth.every((item) => item.recentFiles.length === 1)).toBe(true);
+    expect(inventoryScans).toBe(1);
+
+    await createCompleteVersion(tmpDir, "20260711-120000", 2_000);
+    const secondHealth = await inspectForeignTradeArtifactHealth({
+      artifacts,
+      projectPathByOwnerModule: { "Sample Owner": tmpDir },
+      onVersionInventoryScan: () => {
+        inventoryScans += 1;
+      },
+    });
+
+    expect(secondHealth.every((item) => item.recentFiles.length === 2)).toBe(true);
+    expect(inventoryScans).toBe(2);
+  });
+
   it("limits versioned results to five with a deterministic path tie breaker", async () => {
     for (let index = 0; index < 6; index += 1) {
       await createCompleteVersion(tmpDir, `20260711-12000${index}`, 1_000);
@@ -263,7 +325,7 @@ describe("foreign trade artifact health", () => {
         artifact({
           id: `malicious-${index}`,
           ownerModule: "Sample Owner",
-          discovery: { kind: "versioned-file", ...discovery },
+          discovery: { kind: "versioned-file", ...discovery } as unknown as ArtifactType["discovery"],
         }),
       ),
       projectPathByOwnerModule: { "Sample Owner": projectPath },
