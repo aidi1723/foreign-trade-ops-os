@@ -529,13 +529,13 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     const statusCases: Array<
       [DataContractValidationStatus, string, string]
     > = [
-      ["valid", "通过", "border-emerald-400/40"],
-      ["warning", "警告", "border-amber-400/40"],
-      ["invalid", "缺少必填字段", "border-rose-400/40"],
-      ["missing-file", "文件不存在", "border-rose-400/40"],
-      ["blocked-path", "路径受限", "border-rose-400/40"],
-      ["unsupported-file-type", "格式不支持", "border-rose-400/40"],
-      ["unknown-contract", "未知合同", "border-rose-400/40"],
+      ["valid", "通过", "border-emerald-400/25"],
+      ["warning", "警告", "border-amber-400/25"],
+      ["invalid", "缺少必填字段", "border-rose-400/25"],
+      ["missing-file", "文件不存在", "border-rose-400/25"],
+      ["blocked-path", "路径受限", "border-rose-400/25"],
+      ["unsupported-file-type", "格式不支持", "border-rose-400/25"],
+      ["unknown-contract", "未知合同", "border-rose-400/25"],
     ];
     validationRecordMocks.records = statusCases.map(([status], index) =>
       buildValidationRecord({ id: `status-${status}`, status, checkedAt: index + 1 }),
