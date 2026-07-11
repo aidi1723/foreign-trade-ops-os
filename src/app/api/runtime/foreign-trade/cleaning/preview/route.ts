@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import type { ForeignTradeCleaningErrorCode } from "@/lib/foreign-trade-cleaning";
+import { foreignTradeCleaningFailureResponse } from "@/app/api/runtime/foreign-trade/cleaning/route-helpers";
 import { rejectUnauthorizedLocalApiRequest } from "@/lib/server/api-security";
 import { ForeignTradeCleaningError } from "@/lib/server/foreign-trade-cleaning-error";
 import {
@@ -12,19 +12,6 @@ export const runtime = "nodejs";
 
 const NO_STORE = { "Cache-Control": "no-store" };
 const REQUEST_KEYS = ["sourceValidationRecordId", "sourceFilePath", "targetContractId", "rules"];
-const STATUS: Record<ForeignTradeCleaningErrorCode, number> = {
-  INPUT_CHANGED: 409,
-  INVALID_RULES: 400,
-  UNSUPPORTED_ENCODING: 415,
-  FILE_TOO_LARGE: 413,
-  ROW_LIMIT_EXCEEDED: 413,
-  UNSAFE_PATH: 403,
-  WRITE_FAILED: 500,
-  OUTPUT_VALIDATION_FAILED: 422,
-};
-const INVALID_MESSAGE = "The cleaning request is invalid";
-const UNAUTHORIZED_MESSAGE = "The cleaning request is not permitted";
-const WRITE_FAILED_MESSAGE = "The cleaning operation could not be completed";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -48,30 +35,26 @@ function parseBody(value: unknown) {
   };
 }
 
-function failure(cause: unknown) {
-  const typed = cause instanceof ForeignTradeCleaningError
-    ? cause
-    : new ForeignTradeCleaningError("WRITE_FAILED", WRITE_FAILED_MESSAGE);
-  return NextResponse.json(
-    { ok: false, error: { code: typed.code, message: typed.message } },
-    { status: STATUS[typed.code], headers: NO_STORE },
-  );
-}
-
 export async function POST(req: Request) {
   const forbidden = rejectUnauthorizedLocalApiRequest(req);
   if (forbidden) {
-    return failure(new ForeignTradeCleaningError("UNSAFE_PATH", UNAUTHORIZED_MESSAGE));
+    return foreignTradeCleaningFailureResponse(
+      new ForeignTradeCleaningError("UNSAFE_PATH", ""),
+    );
   }
 
   try {
     const input = parseBody(await req.json());
-    if (!input) return failure(new ForeignTradeCleaningError("INVALID_RULES", INVALID_MESSAGE));
+    if (!input) {
+      return foreignTradeCleaningFailureResponse(
+        new ForeignTradeCleaningError("INVALID_RULES", ""),
+      );
+    }
     const preview = await previewForeignTradeCleaningFromRecord(input);
     return NextResponse.json({ ok: true, preview }, { headers: NO_STORE });
   } catch (cause) {
-    return failure(cause instanceof SyntaxError
-      ? new ForeignTradeCleaningError("INVALID_RULES", INVALID_MESSAGE)
+    return foreignTradeCleaningFailureResponse(cause instanceof SyntaxError
+      ? new ForeignTradeCleaningError("INVALID_RULES", "")
       : cause);
   }
 }

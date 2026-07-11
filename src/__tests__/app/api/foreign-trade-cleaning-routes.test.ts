@@ -116,6 +116,17 @@ async function expectError(response: Response, status: number, code: string) {
   });
 }
 
+async function expectExactError(
+  response: Response,
+  status: number,
+  code: string,
+  message: string,
+) {
+  expect(response.status).toBe(status);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toEqual({ ok: false, error: { code, message } });
+}
+
 async function expectUnauthorized(response: Response) {
   expect(response.status).toBe(403);
   expect(response.headers.get("Cache-Control")).toBe("no-store");
@@ -123,7 +134,7 @@ async function expectUnauthorized(response: Response) {
     ok: false,
     error: {
       code: "UNSAFE_PATH",
-      message: "The cleaning request is not permitted",
+      message: "The cleaning request is not permitted.",
     },
   });
 }
@@ -257,24 +268,57 @@ describe("foreign trade cleaning API routes", () => {
   });
 
   it.each([
-    ["INPUT_CHANGED", 409],
-    ["INVALID_RULES", 400],
-    ["UNSUPPORTED_ENCODING", 415],
-    ["FILE_TOO_LARGE", 413],
-    ["ROW_LIMIT_EXCEEDED", 413],
-    ["UNSAFE_PATH", 403],
-    ["WRITE_FAILED", 500],
-    ["OUTPUT_VALIDATION_FAILED", 422],
-  ] as const)("maps %s to %s", async (code, status) => {
-    serviceMocks.preview.mockRejectedValueOnce(new ForeignTradeCleaningError(code, "Public generic message"));
-    const response = await previewPost(request(previewBody()));
-    await expectError(response, status, code);
+    ["preview", previewPost, serviceMocks.preview, previewBody],
+    ["execute", executePost, serviceMocks.execute, executeBody],
+  ] as const)("redacts sensitive typed errors from %s", async (_label, handler, service, body) => {
+    service.mockRejectedValueOnce(new ForeignTradeCleaningError(
+      "INVALID_RULES",
+      "Private Customer customer-fixture@example.com /secret/path",
+    ));
+    const response = await handler(request(body()));
+    const text = await response.clone().text();
+    await expectExactError(
+      response,
+      400,
+      "INVALID_RULES",
+      "The cleaning request or rules are invalid.",
+    );
+    expect(text).not.toMatch(/Private Customer|customer-fixture|secret\/path/);
   });
 
-  it("does not expose unknown thrown details or stack data", async () => {
-    serviceMocks.execute.mockRejectedValueOnce(new Error("customer-fixture@example.com secret row"));
-    const response = await executePost(request(executeBody()));
-    await expectError(response.clone(), 500, "WRITE_FAILED");
-    expect(await response.text()).not.toMatch(/customer-fixture|secret row|stack/i);
+  it.each([
+    ["preview", previewPost, serviceMocks.preview, previewBody, "INPUT_CHANGED", 409, "The source file changed. Preview it again before cleaning."],
+    ["preview", previewPost, serviceMocks.preview, previewBody, "INVALID_RULES", 400, "The cleaning request or rules are invalid."],
+    ["preview", previewPost, serviceMocks.preview, previewBody, "UNSUPPORTED_ENCODING", 415, "The source CSV must use supported UTF-8 encoding."],
+    ["preview", previewPost, serviceMocks.preview, previewBody, "FILE_TOO_LARGE", 413, "The source CSV exceeds the permitted size."],
+    ["preview", previewPost, serviceMocks.preview, previewBody, "ROW_LIMIT_EXCEEDED", 413, "The source CSV exceeds the permitted row limit."],
+    ["preview", previewPost, serviceMocks.preview, previewBody, "UNSAFE_PATH", 403, "The cleaning request is not permitted."],
+    ["preview", previewPost, serviceMocks.preview, previewBody, "WRITE_FAILED", 500, "The cleaning output could not be written."],
+    ["preview", previewPost, serviceMocks.preview, previewBody, "OUTPUT_VALIDATION_FAILED", 422, "The cleaned output did not pass validation."],
+    ["execute", executePost, serviceMocks.execute, executeBody, "INPUT_CHANGED", 409, "The source file changed. Preview it again before cleaning."],
+    ["execute", executePost, serviceMocks.execute, executeBody, "INVALID_RULES", 400, "The cleaning request or rules are invalid."],
+    ["execute", executePost, serviceMocks.execute, executeBody, "UNSUPPORTED_ENCODING", 415, "The source CSV must use supported UTF-8 encoding."],
+    ["execute", executePost, serviceMocks.execute, executeBody, "FILE_TOO_LARGE", 413, "The source CSV exceeds the permitted size."],
+    ["execute", executePost, serviceMocks.execute, executeBody, "ROW_LIMIT_EXCEEDED", 413, "The source CSV exceeds the permitted row limit."],
+    ["execute", executePost, serviceMocks.execute, executeBody, "UNSAFE_PATH", 403, "The cleaning request is not permitted."],
+    ["execute", executePost, serviceMocks.execute, executeBody, "WRITE_FAILED", 500, "The cleaning output could not be written."],
+    ["execute", executePost, serviceMocks.execute, executeBody, "OUTPUT_VALIDATION_FAILED", 422, "The cleaned output did not pass validation."],
+  ] as const)(
+    "maps and redacts %s %s",
+    async (_label, handler, service, body, code, status, message) => {
+      service.mockRejectedValueOnce(new ForeignTradeCleaningError(code, "customer-fixture /secret/path"));
+      await expectExactError(await handler(request(body())), status, code, message);
+    },
+  );
+
+  it.each([
+    ["preview", previewPost, serviceMocks.preview, previewBody],
+    ["execute", executePost, serviceMocks.execute, executeBody],
+  ] as const)("redacts unknown errors from %s", async (_label, handler, service, body) => {
+    service.mockRejectedValueOnce(new Error("customer-fixture@example.com secret row /secret/path"));
+    const response = await handler(request(body()));
+    const text = await response.clone().text();
+    await expectExactError(response, 500, "WRITE_FAILED", "The cleaning output could not be written.");
+    expect(text).not.toMatch(/customer-fixture|secret row|secret\/path|stack/i);
   });
 });
