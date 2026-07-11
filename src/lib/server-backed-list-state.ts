@@ -256,22 +256,18 @@ export function createServerBackedListState<
   function enqueuePendingOperation(operation: PendingSyncOperation<TItem>) {
     const existing = pendingOps.get(operation.itemId);
     if (existing) {
-      if (existing.kind === "delete" && operation.kind === "upsert") {
-        if (existing.updatedAt >= operation.item.updatedAt) {
+      const existingVersion = pendingOperationVersion(existing);
+      const operationVersion = pendingOperationVersion(operation);
+      if (existingVersion > operationVersion) return;
+      if (existingVersion === operationVersion) {
+        if (existing.kind === "delete" && operation.kind === "upsert") return;
+        if (
+          existing.kind === operation.kind &&
+          existing.attempts > operation.attempts &&
+          existing.nextRetryAt >= operation.nextRetryAt
+        ) {
           return;
         }
-      }
-      if (existing.kind === "upsert" && operation.kind === "delete") {
-        if (existing.item.updatedAt > operation.updatedAt) {
-          return;
-        }
-      }
-      if (
-        existing.kind === operation.kind &&
-        existing.attempts > operation.attempts &&
-        existing.nextRetryAt >= operation.nextRetryAt
-      ) {
-        return;
       }
     }
 
@@ -343,13 +339,8 @@ export function createServerBackedListState<
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ [config.itemBodyKey]: item }),
       });
-      const data = config.parseUpsertData(await res.json().catch(() => null));
-      if (!res.ok) {
-        if (res.status === 409 && data.tombstone) {
-          applyTombstone(data.tombstone);
-          emit();
-          return false;
-        }
+      const rawData = await res.json().catch(() => null);
+      if (!res.ok && res.status !== 409) {
         if (isRetriableStatus(res.status)) {
           writeSyncStatus({ lastError: `upsert failed: ${res.status}` });
           enqueuePendingOperation({
@@ -373,9 +364,27 @@ export function createServerBackedListState<
         }
         return false;
       }
+      const data = config.parseUpsertData(rawData);
+      if (!res.ok) {
+        if (data.tombstone) {
+          applyTombstone(data.tombstone);
+          emit();
+          return false;
+        }
+        clearPendingOperation(expectedOperation);
+        const nextRetryAt = Math.min(
+          ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
+        );
+        writeSyncStatus({
+          lastError: `upsert failed: ${res.status}`,
+          pendingCount: pendingOps.size,
+          nextRetryAt: Number.isFinite(nextRetryAt) ? nextRetryAt : null,
+          phase: pendingOps.size > 0 ? "retrying" : "idle",
+        });
+        return false;
+      }
       if (data.tombstone) {
         applyTombstone(data.tombstone);
-        pendingOps.delete(item.id);
         emit();
         return true;
       }
@@ -427,9 +436,17 @@ export function createServerBackedListState<
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ [config.itemBodyKey]: item }),
       });
-      const data = config.parseUpsertData(await res.json().catch(() => null));
+      const rawData = await res.json().catch(() => null);
+      if (!res.ok && res.status !== 409) {
+        writeSyncStatus({
+          lastError: `upsert failed: ${res.status}`,
+          phase: pendingOps.size > 0 ? "retrying" : "idle",
+        });
+        return null;
+      }
+      const data = config.parseUpsertData(rawData);
       if (!res.ok) {
-        if (res.status === 409 && data.tombstone) {
+        if (data.tombstone) {
           applyTombstone(data.tombstone);
           emit();
         }
@@ -644,10 +661,11 @@ export function createServerBackedListState<
           method: "GET",
           cache: "no-store",
         });
+        if (!res.ok) return null;
         const parsed = config.parseHydrateData(await res.json().catch(() => null));
         const serverItems = parsed.items;
         const tombstones = Array.isArray(parsed.tombstones) ? parsed.tombstones : [];
-        if (!res.ok || !serverItems) return null;
+        if (!serverItems) return null;
 
         const localItems = load();
         const mergedItems = (config.mergeItems ?? ((local, server) =>

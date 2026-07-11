@@ -17,7 +17,12 @@ type Tombstone = {
   deletedAt: number;
 };
 
-function createState() {
+function createState(
+  parseHydrateData: (data: unknown) => {
+    items: Item[] | null;
+    tombstones?: Tombstone[] | null;
+  } = () => ({ items: [] }),
+) {
   return createServerBackedListState<Item, Tombstone>({
     statusId: "server-backed-list-state-http-failure-test",
     statusLabel: "HTTP failure test",
@@ -28,7 +33,7 @@ function createState() {
     deletePath: (itemId) => `/api/test/items/${itemId}`,
     itemBodyKey: "item",
     sortItems: (items) => items,
-    parseHydrateData: () => ({ items: [] }),
+    parseHydrateData,
     parseUpsertData: (data) => {
       const payload = data as {
         data?: { item?: Item; tombstone?: Tombstone };
@@ -143,6 +148,57 @@ describe("server-backed list state", () => {
     });
   });
 
+  it("keeps a newer queued upsert when an older request returns 503 late", async () => {
+    const oldItem: Item = { id: "item-1", updatedAt: 1, value: "old" };
+    const newItem: Item = { id: "item-1", updatedAt: 2, value: "new" };
+    let resolveOldRequest!: (response: Response) => void;
+    const oldRequest = new Promise<Response>((resolve) => { resolveOldRequest = resolve; });
+    vi.setSystemTime(0);
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(oldRequest)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { item: Item };
+        return new Response(JSON.stringify({ data: { item: body.item } }), { status: 200 });
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    const state = createState();
+    const oldSync = state.syncItemToServer(oldItem);
+    await Promise.resolve();
+    await state.syncItemToServer(newItem);
+
+    resolveOldRequest(new Response(JSON.stringify({ ok: false }), { status: 503 }));
+    await oldSync;
+    vi.setSystemTime(100);
+    await state.flushPendingOps();
+
+    const retryBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body)) as { item: Item };
+    expect(retryBody.item).toEqual(newItem);
+  });
+
+  it("keeps a newer queued upsert when an older request returns an old tombstone", async () => {
+    const oldItem: Item = { id: "item-1", updatedAt: 1, value: "old" };
+    const newItem: Item = { id: "item-1", updatedAt: 2, value: "new" };
+    const oldTombstone: Tombstone = { id: oldItem.id, updatedAt: 1, deletedAt: 1 };
+    let resolveOldRequest!: (response: Response) => void;
+    const oldRequest = new Promise<Response>((resolve) => { resolveOldRequest = resolve; });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockReturnValueOnce(oldRequest)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 })));
+    const state = createState();
+    const oldSync = state.syncItemToServer(oldItem);
+    await Promise.resolve();
+    await state.syncItemToServer(newItem);
+
+    resolveOldRequest(new Response(JSON.stringify({ data: { tombstone: oldTombstone } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    await oldSync;
+
+    expect(state.getPendingSyncCount()).toBe(1);
+  });
+
   it("settles a queued delete when its retry receives a terminal response", async () => {
     vi.setSystemTime(0);
     vi.stubGlobal("fetch", vi.fn()
@@ -184,6 +240,92 @@ describe("server-backed list state", () => {
     expect(state.getPendingSyncCount()).toBe(1);
   });
 
+  it("keeps a newer queued delete when an older request returns 503 late", async () => {
+    let resolveOldRequest!: (response: Response) => void;
+    const oldRequest = new Promise<Response>((resolve) => { resolveOldRequest = resolve; });
+    vi.setSystemTime(0);
+    const fetchMock = vi.fn()
+      .mockReturnValueOnce(oldRequest)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { updatedAt: number };
+        const tombstone: Tombstone = {
+          id: "item-1",
+          updatedAt: body.updatedAt,
+          deletedAt: body.updatedAt,
+        };
+        return new Response(JSON.stringify({ data: { tombstone } }), { status: 200 });
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    const state = createState();
+    const oldDelete = state.removeItemOnServer("item-1", 1);
+    await Promise.resolve();
+    await state.removeItemOnServer("item-1", 2);
+
+    resolveOldRequest(new Response(JSON.stringify({ ok: false }), { status: 503 }));
+    await oldDelete;
+    vi.setSystemTime(100);
+    await state.flushPendingOps();
+
+    const retryBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body)) as {
+      updatedAt: number;
+    };
+    expect(retryBody.updatedAt).toBe(2);
+  });
+
+  it("lets a newer upsert replace an older queued delete", async () => {
+    const newerItem: Item = { id: "item-1", updatedAt: 2, value: "new" };
+    vi.setSystemTime(0);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { item: Item };
+        return new Response(JSON.stringify({ data: { item: body.item } }), { status: 200 });
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    const state = createState();
+    await state.removeItemOnServer(newerItem.id, 1);
+    await state.syncItemToServer(newerItem);
+
+    vi.setSystemTime(100);
+    await state.flushPendingOps();
+
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe("POST");
+    const retryBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body)) as { item: Item };
+    expect(retryBody.item).toEqual(newerItem);
+  });
+
+  it("lets a same-version delete replace a queued upsert", async () => {
+    const item: Item = { id: "item-1", updatedAt: 2, value: "pending" };
+    vi.setSystemTime(0);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockImplementationOnce(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { updatedAt: number };
+        const tombstone: Tombstone = {
+          id: item.id,
+          updatedAt: body.updatedAt,
+          deletedAt: body.updatedAt,
+        };
+        return new Response(JSON.stringify({ data: { tombstone } }), { status: 200 });
+      });
+    vi.stubGlobal("fetch", fetchMock);
+    const state = createState();
+    await state.syncItemToServer(item);
+    await state.removeItemOnServer(item.id, item.updatedAt);
+
+    vi.setSystemTime(100);
+    await state.flushPendingOps();
+
+    expect(fetchMock.mock.calls[2]?.[1]?.method).toBe("DELETE");
+    const retryBody = JSON.parse(String(fetchMock.mock.calls[2]?.[1]?.body)) as {
+      updatedAt: number;
+    };
+    expect(retryBody.updatedAt).toBe(item.updatedAt);
+  });
+
   it("ignores a valid tombstone body from a failed delete and queues a retry", async () => {
     const item: Item = { id: "item-1", updatedAt: 1, value: "local" };
     const tombstone: Tombstone = { id: item.id, updatedAt: 2, deletedAt: 2 };
@@ -212,5 +354,19 @@ describe("server-backed list state", () => {
 
     expect(state.getItems()).toEqual([]);
     expect(state.getPendingSyncCount()).toBe(0);
+  });
+
+  it("does not parse a failed hydration response", async () => {
+    const item: Item = { id: "item-1", updatedAt: 1, value: "server" };
+    const parseHydrateData = vi.fn(() => ({ items: [item] }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      data: { items: [item] },
+    }), { status: 503, headers: { "Content-Type": "application/json" } })));
+    const state = createState(parseHydrateData);
+
+    await expect(state.hydrateFromServer(true)).resolves.toBeNull();
+
+    expect(parseHydrateData).not.toHaveBeenCalled();
+    expect(state.getItems()).toEqual([]);
   });
 });

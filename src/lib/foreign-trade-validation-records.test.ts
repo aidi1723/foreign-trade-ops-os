@@ -287,6 +287,28 @@ describe("foreign trade validation records", () => {
     ]);
   });
 
+  it("does not clear a deletion barrier from a failed hydration body", async () => {
+    const oldRecord = validationRecord("failed-hydration", 1_000);
+    const newerServerRecord = { ...oldRecord, updatedAt: 2_000 };
+    window.localStorage.setItem(VALIDATION_RECORDS_KEY, JSON.stringify([oldRecord]));
+    window.localStorage.setItem(DELETION_BARRIERS_KEY, JSON.stringify([{
+      id: oldRecord.id,
+      updatedAt: oldRecord.updatedAt,
+      confirmedDeletedAt: oldRecord.updatedAt,
+    }]));
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      ok: false,
+      data: { validationRecords: [newerServerRecord], tombstones: [] },
+    }), { status: 503, headers: { "Content-Type": "application/json" } }));
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+
+    await hydrateForeignTradeValidationRecords(true);
+
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+    expect(JSON.parse(window.localStorage.getItem(DELETION_BARRIERS_KEY) ?? "[]"))
+      .toEqual([expect.objectContaining({ id: oldRecord.id })]);
+  });
+
   it("ignores a malformed record returned by an upsert response", async () => {
     const fallbackFetch = createFetchMock();
     let returnedMalformedRecord = false;
