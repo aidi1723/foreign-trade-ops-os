@@ -227,6 +227,23 @@ export function createServerBackedListState<
     return pendingOps.size;
   }
 
+  function pendingOperationVersion(operation: PendingSyncOperation<TItem>) {
+    return operation.kind === "upsert" ? operation.item.updatedAt : operation.updatedAt;
+  }
+
+  function clearPendingOperation(operation?: PendingSyncOperation<TItem>) {
+    if (operation && pendingOps.get(operation.itemId) === operation) {
+      pendingOps.delete(operation.itemId);
+    }
+  }
+
+  function clearPendingThroughVersion(itemId: string, updatedAt: number) {
+    const operation = pendingOps.get(itemId);
+    if (operation && pendingOperationVersion(operation) <= updatedAt) {
+      pendingOps.delete(itemId);
+    }
+  }
+
   function scheduleFlushPendingOps(delayMs = 0) {
     if (typeof window === "undefined") return;
     clearRetryTimer();
@@ -301,7 +318,7 @@ export function createServerBackedListState<
   function applyTombstone(tombstone: TTombstone) {
     const next = (config.applyTombstones ?? defaultApplyTombstones)(load(), [tombstone]);
     saveLocal(next);
-    pendingOps.delete(tombstone.id);
+    clearPendingThroughVersion(tombstone.id, tombstone.updatedAt);
     const nextRetryAt = Math.min(...Array.from(pendingOps.values()).map((item) => item.nextRetryAt));
     writeSyncStatus({
       pendingCount: pendingOps.size,
@@ -311,7 +328,11 @@ export function createServerBackedListState<
     });
   }
 
-  async function syncItemToServer(item: TItem, attempt = 0): Promise<boolean> {
+  async function syncItemToServer(
+    item: TItem,
+    attempt = 0,
+    expectedOperation?: PendingSyncOperation<TItem>,
+  ): Promise<boolean> {
     writeSyncStatus({
       lastAttemptAt: Date.now(),
       phase: pendingOps.size > 0 ? "retrying" : "syncing",
@@ -339,7 +360,7 @@ export function createServerBackedListState<
             nextRetryAt: Date.now() + nextRetryDelay(attempt + 1),
           });
         } else {
-          pendingOps.delete(item.id);
+          clearPendingOperation(expectedOperation);
           const nextRetryAt = Math.min(
             ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
           );
@@ -360,7 +381,7 @@ export function createServerBackedListState<
       }
       if (data.item) {
         upsertLocalItem(data.item);
-        pendingOps.delete(item.id);
+        clearPendingThroughVersion(item.id, data.item.updatedAt);
         const nextRetryAt = Math.min(
           ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
         );
@@ -432,7 +453,7 @@ export function createServerBackedListState<
       }
 
       upsertLocalItem(data.item);
-      pendingOps.delete(item.id);
+      clearPendingThroughVersion(item.id, data.item.updatedAt);
       const nextRetryAt = Math.min(
         ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
       );
@@ -457,6 +478,7 @@ export function createServerBackedListState<
     itemId: string,
     updatedAt: number,
     attempt = 0,
+    expectedOperation?: PendingSyncOperation<TItem>,
   ): Promise<boolean> {
     if (!config.deletePath) return false;
     writeSyncStatus({
@@ -469,18 +491,64 @@ export function createServerBackedListState<
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ updatedAt }),
       });
+      const rawData = await res.json().catch(() => null);
+      if (!res.ok && res.status !== 409) {
+        if (isRetriableStatus(res.status)) {
+          writeSyncStatus({ lastError: `delete failed: ${res.status}` });
+          enqueuePendingOperation({
+            kind: "delete",
+            itemId,
+            updatedAt,
+            attempts: attempt + 1,
+            nextRetryAt: Date.now() + nextRetryDelay(attempt + 1),
+          });
+        } else {
+          clearPendingOperation(expectedOperation);
+          const nextRetryAt = Math.min(
+            ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
+          );
+          writeSyncStatus({
+            pendingCount: pendingOps.size,
+            nextRetryAt: Number.isFinite(nextRetryAt) ? nextRetryAt : null,
+            lastError: `delete failed: ${res.status}`,
+            phase: pendingOps.size > 0 ? "retrying" : "idle",
+          });
+          await hydrateFromServer(true);
+        }
+        return false;
+      }
+
       const parser = config.parseDeleteData ?? config.parseUpsertData;
-      const data = parser(await res.json().catch(() => null));
+      const data = parser(rawData);
+
+      if (!res.ok) {
+        if (data.tombstone) {
+          applyTombstone(data.tombstone);
+          emit();
+          return false;
+        }
+        clearPendingOperation(expectedOperation);
+        const nextRetryAt = Math.min(
+          ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
+        );
+        writeSyncStatus({
+          pendingCount: pendingOps.size,
+          nextRetryAt: Number.isFinite(nextRetryAt) ? nextRetryAt : null,
+          lastError: `delete failed: ${res.status}`,
+          phase: pendingOps.size > 0 ? "retrying" : "idle",
+        });
+        await hydrateFromServer(true);
+        return false;
+      }
 
       if (data.tombstone) {
         applyTombstone(data.tombstone);
-        pendingOps.delete(itemId);
         emit();
         return true;
       }
       if (data.item) {
         upsertLocalItem(data.item);
-        pendingOps.delete(itemId);
+        clearPendingThroughVersion(itemId, data.item.updatedAt);
         const nextRetryAt = Math.min(
           ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
         );
@@ -492,14 +560,6 @@ export function createServerBackedListState<
         });
         emit();
         return true;
-      }
-      if (!res.ok && !isRetriableStatus(res.status)) {
-        writeSyncStatus({
-          lastError: `delete failed: ${res.status}`,
-          phase: pendingOps.size > 0 ? "retrying" : "idle",
-        });
-        await hydrateFromServer(true);
-        return false;
       }
       writeSyncStatus({ lastError: `delete failed: ${res.status}` });
       enqueuePendingOperation({
@@ -538,9 +598,14 @@ export function createServerBackedListState<
 
         for (const operation of dueOps) {
           if (operation.kind === "upsert") {
-            await syncItemToServer(operation.item, operation.attempts);
+            await syncItemToServer(operation.item, operation.attempts, operation);
           } else {
-            await removeItemOnServer(operation.itemId, operation.updatedAt, operation.attempts);
+            await removeItemOnServer(
+              operation.itemId,
+              operation.updatedAt,
+              operation.attempts,
+              operation,
+            );
           }
         }
 

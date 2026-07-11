@@ -320,6 +320,31 @@ describe("ForeignTradeCleaningWorkspace", () => {
     expect(await screen.findByText("已复制输出目录")).toBeInTheDocument();
   });
 
+  it("stays writing until an asynchronous output callback settles successfully", async () => {
+    const persistence = deferred<void>();
+    const p = props();
+    p.onCreated.mockImplementation(() => persistence.promise);
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => response({ ok: true, preview: preview() }) as never)
+      .mockImplementationOnce(() => response({ ok: true, result: result() }) as never);
+    render(<ForeignTradeCleaningWorkspace {...p} />);
+    fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
+    await screen.findByText("输入 4 行，输出 3 行");
+    fireEvent.click(screen.getByRole("button", { name: "生成新文件" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "生成新文件" }));
+
+    await waitFor(() => expect(p.onCreated).toHaveBeenCalledWith(result()));
+    expect(screen.getByRole("status")).toHaveTextContent("正在生成文件");
+    expect(screen.queryByRole("heading", { name: "清洗文件已生成" })).not.toBeInTheDocument();
+    expect(screen.queryByText("WRITE_FAILED")).not.toBeInTheDocument();
+
+    await act(async () => persistence.resolve());
+
+    expect(await screen.findByRole("heading", { name: "清洗文件已生成" })).toBeInTheDocument();
+    expect(screen.queryByText("WRITE_FAILED")).not.toBeInTheDocument();
+    expect(p.onWritingChange.mock.calls).toEqual([[true], [false]]);
+  });
+
   it("uses fixed client copy for typed execute errors and redacts the server message", async () => {
     const sensitive = "SECRET-CELL customer@example.com /private/path";
     vi.mocked(fetch)

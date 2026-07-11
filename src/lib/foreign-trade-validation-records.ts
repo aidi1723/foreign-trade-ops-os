@@ -274,7 +274,6 @@ const validationRecordState = createServerBackedListState<
         };
     const rawItem = payload?.data?.validationRecord;
     const item = isForeignTradeValidationRecord(rawItem) ? rawItem : null;
-    if (item) clearDeletionBarriersForNewerRecords([item]);
     const tombstone = payload?.data?.tombstone;
     return {
       item,
