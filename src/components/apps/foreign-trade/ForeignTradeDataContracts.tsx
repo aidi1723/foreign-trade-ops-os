@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Clipboard, FileText, Trash2 } from "lucide-react";
+import { Clipboard, FileText, SlidersHorizontal, Trash2 } from "lucide-react";
 
 import { ForeignTradeStatusBadge } from "@/components/apps/foreign-trade/ForeignTradeStatusBadge";
 import {
@@ -242,7 +242,7 @@ function ValidationHistory({
   onRemoveValidationRecord: onRemove,
   onClearValidationRecords: onClear,
   onCreateCleaningPlanTask,
-  onConfigureCleaning: _onConfigureCleaning,
+  onConfigureCleaning,
 }: Pick<
   ForeignTradeDataContractsProps,
   | "validationRecords"
@@ -373,6 +373,10 @@ function ValidationHistory({
           {filteredRecords.map((record) => {
             const hasCleaningProblems =
               record.missingRequiredFields.length > 0 || record.extraHeaders.length > 0;
+            const canConfigureCleaning =
+              (record.contractId === "lead" || record.contractId === "cleaned-lead") &&
+              ["valid", "warning", "invalid"].includes(record.status) &&
+              hasCleaningProblems;
             return (
               <article
                 key={record.id}
@@ -412,7 +416,17 @@ function ValidationHistory({
                   </div>
                 </div>
                 <div className="flex max-w-full flex-wrap items-center gap-2 md:justify-end">
-                  {hasCleaningProblems ? (
+                  {canConfigureCleaning ? (
+                    <button
+                      type="button"
+                      onClick={() => onConfigureCleaning(record)}
+                      title="配置清洗"
+                      aria-label={`配置清洗：${record.id}`}
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-amber-300/30 bg-amber-300/10 text-amber-100 transition hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
+                    >
+                      <SlidersHorizontal className="h-4 w-4" />
+                    </button>
+                  ) : hasCleaningProblems ? (
                     <button
                       type="button"
                       onClick={() => onCreateCleaningPlanTask(record)}

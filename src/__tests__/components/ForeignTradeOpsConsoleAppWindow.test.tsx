@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 import { ForeignTradeOpsConsoleAppWindow } from "@/components/apps/ForeignTradeOpsConsoleAppWindow";
-import { buildForeignTradeCleaningPlan } from "@/lib/foreign-trade-artifact-contracts";
 import type {
   DataContractValidationResult,
   DataContractValidationStatus,
@@ -638,7 +637,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(validationRecordMocks.clearForeignTradeValidationRecords).toHaveBeenCalledTimes(1);
   });
 
-  it("creates non-destructive cleaning plans only for records with field problems", () => {
+  it("offers configure-only cleaning actions for eligible lead records", () => {
     workflowRunMocks.createTask.mockClear();
     const missingRecord = buildValidationRecord({
       id: "missing-record",
@@ -664,35 +663,11 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(
       screen.queryByRole("button", { name: "为 clean-record 生成清洗计划" }),
     ).not.toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "为 missing-record 生成清洗计划" }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: "为 extra-record 生成清洗计划" }),
-    );
-
-    expect(workflowRunMocks.createTask).toHaveBeenCalledTimes(2);
-    expect(workflowRunMocks.createTask).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
-        name: "外贸清洗计划：Lead 客户线索",
-        detail: buildForeignTradeCleaningPlan({
-          contractTitle: missingRecord.contractTitle,
-          filePath: missingRecord.filePath,
-          headers: missingRecord.headers,
-          missingRequiredFields: missingRecord.missingRequiredFields,
-          extraHeaders: missingRecord.extraHeaders,
-        }),
-        workflowScenarioId: "foreign-trade:cleaning-plan",
-        workflowStageId: "cleaning-plan:lead",
-        workflowSource: "foreign-trade-ops",
-        workflowNextStep: "人工复核清洗计划：Lead 客户线索",
-        workflowTriggerType: "manual",
-      }),
-    );
-    expect(workflowRunMocks.createTask.mock.calls[0]?.[0]?.detail).toContain(
-      "不得覆盖源文件，不得发送邮件，不得上传平台，不得删除客户数据。",
-    );
+    expect(screen.getByRole("button", { name: "配置清洗：missing-record" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "配置清洗：extra-record" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "为 missing-record 生成清洗计划" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "为 extra-record 生成清洗计划" })).not.toBeInTheDocument();
+    expect(workflowRunMocks.createTask).not.toHaveBeenCalled();
     expect(validationRecordMocks.removeForeignTradeValidationRecord).not.toHaveBeenCalled();
     expect(
       screen.getByRole("button", { name: "删除校验记录：missing-record" }),
