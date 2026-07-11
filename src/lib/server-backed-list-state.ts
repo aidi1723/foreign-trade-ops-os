@@ -323,6 +323,29 @@ export function createServerBackedListState<
         body: JSON.stringify({ [config.itemBodyKey]: item }),
       });
       const data = config.parseUpsertData(await res.json().catch(() => null));
+      if (!res.ok) {
+        if (res.status === 409 && data.tombstone) {
+          applyTombstone(data.tombstone);
+          emit();
+          return false;
+        }
+        if (isRetriableStatus(res.status)) {
+          writeSyncStatus({ lastError: `upsert failed: ${res.status}` });
+          enqueuePendingOperation({
+            kind: "upsert",
+            itemId: item.id,
+            item,
+            attempts: attempt + 1,
+            nextRetryAt: Date.now() + nextRetryDelay(attempt + 1),
+          });
+        } else {
+          writeSyncStatus({
+            lastError: `upsert failed: ${res.status}`,
+            phase: pendingOps.size > 0 ? "retrying" : "idle",
+          });
+        }
+        return false;
+      }
       if (data.tombstone) {
         applyTombstone(data.tombstone);
         pendingOps.delete(item.id);
@@ -344,21 +367,14 @@ export function createServerBackedListState<
         emit();
         return true;
       }
-      if (isRetriableStatus(res.status) || res.ok) {
-        writeSyncStatus({ lastError: `upsert failed: ${res.status}` });
-        enqueuePendingOperation({
-          kind: "upsert",
-          itemId: item.id,
-          item,
-          attempts: attempt + 1,
-          nextRetryAt: Date.now() + nextRetryDelay(attempt + 1),
-        });
-      } else {
-        writeSyncStatus({
-          lastError: `upsert failed: ${res.status}`,
-          phase: pendingOps.size > 0 ? "retrying" : "idle",
-        });
-      }
+      writeSyncStatus({ lastError: `upsert failed: ${res.status}` });
+      enqueuePendingOperation({
+        kind: "upsert",
+        itemId: item.id,
+        item,
+        attempts: attempt + 1,
+        nextRetryAt: Date.now() + nextRetryDelay(attempt + 1),
+      });
       return false;
     } catch {
       writeSyncStatus({ lastError: "upsert network failure" });
