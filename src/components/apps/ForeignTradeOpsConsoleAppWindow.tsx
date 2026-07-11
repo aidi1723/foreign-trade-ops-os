@@ -649,16 +649,13 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
               <SummaryMetric label="Approvals" value={summary.approvals} />
             </div>
           </div>
-          <nav aria-label="外贸控制台视图" role="tablist" className="mt-5 flex flex-wrap gap-2">
+          <nav aria-label="外贸控制台视图" className="mt-5 flex flex-wrap gap-2">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
-                id={`foreign-trade-tab-${tab.id}`}
                 ref={tab.id === "artifacts" ? artifactsTabRef : undefined}
                 type="button"
-                role="tab"
-                aria-selected={activeTab === tab.id}
-                aria-controls="foreign-trade-tabpanel"
+                aria-current={activeTab === tab.id ? "page" : undefined}
                 disabled={cleaningWriting && activeTab !== tab.id}
                 onClick={() => selectTab(tab.id)}
                 className={`rounded-md border px-3 py-2 text-sm transition disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500 ${
@@ -673,12 +670,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
           </nav>
         </header>
 
-        <main
-          id="foreign-trade-tabpanel"
-          role="tabpanel"
-          aria-labelledby={`foreign-trade-tab-${activeTab}`}
-          className="min-h-0 flex-1 overflow-auto px-6 py-5"
-        >
+        <main className="min-h-0 flex-1 overflow-auto px-6 py-5">
           {activeTab === "console" ? (
             <ConsoleHome
               projectHealthById={projectHealthById}
