@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -28,6 +28,7 @@ import {
   isDataContractValidationResult,
   type DataContractValidationResult,
 } from "@/lib/foreign-trade-data-contract-validation";
+import type { ForeignTradeCleaningExecutionResult } from "@/lib/foreign-trade-cleaning";
 import {
   clearForeignTradeValidationRecords,
   getForeignTradeValidationRecords,
@@ -189,6 +190,17 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   const [validationRecords, setValidationRecords] = useState<
     ForeignTradeValidationRecord[]
   >(() => getForeignTradeValidationRecords());
+  const [cleaningRecordId, setCleaningRecordId] = useState<string | null>(null);
+  const [cleaningWriting, setCleaningWriting] = useState(false);
+  const cleaningRecord = validationRecords.find((record) => record.id === cleaningRecordId) ?? null;
+  const appWindowMountedRef = useRef(true);
+  const artifactHealthActiveRef = useRef(false);
+  const artifactHealthRequestSequenceRef = useRef(0);
+  const artifactHealthControllerRef = useRef<AbortController | null>(null);
+  const cleaningWritingRef = useRef(false);
+  const cleaningRecordIdRef = useRef<string | null>(null);
+  const cleaningConfigureOriginRef = useRef<{ recordId: string; element: HTMLButtonElement | null } | null>(null);
+  const pendingCleaningFocusRestoreRef = useRef<string | null>(null);
   const { toast, showToast } = useTimedToast(2000);
   const summary = useMemo(
     () => ({
@@ -211,6 +223,49 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     () => tasks.filter((task) => task.workflowSource === "foreign-trade-ops").slice(0, 5),
     [tasks],
   );
+
+  useEffect(() => {
+    appWindowMountedRef.current = true;
+    return () => {
+      appWindowMountedRef.current = false;
+      artifactHealthActiveRef.current = false;
+      artifactHealthRequestSequenceRef.current += 1;
+      artifactHealthControllerRef.current?.abort();
+    };
+  }, []);
+
+  const loadArtifactHealth = useCallback(async (signal?: AbortSignal) => {
+    const requestSequence = artifactHealthRequestSequenceRef.current + 1;
+    artifactHealthRequestSequenceRef.current = requestSequence;
+    const res = await fetch("/api/runtime/foreign-trade/artifacts/health", {
+      cache: "no-store",
+      signal,
+    });
+    if (!res.ok) return;
+    const payload = (await res.json()) as {
+      ok?: boolean;
+      health?: ForeignTradeArtifactHealth[];
+    };
+    if (
+      signal?.aborted ||
+      !appWindowMountedRef.current ||
+      !artifactHealthActiveRef.current ||
+      requestSequence !== artifactHealthRequestSequenceRef.current ||
+      !payload.ok ||
+      !Array.isArray(payload.health)
+    ) return;
+    setArtifactHealthById(
+      Object.fromEntries(payload.health.map((health) => [health.artifactId, health])),
+    );
+  }, []);
+
+  const refreshArtifactHealth = useCallback(() => {
+    if (!appWindowMountedRef.current || !artifactHealthActiveRef.current) return;
+    artifactHealthControllerRef.current?.abort();
+    const controller = new AbortController();
+    artifactHealthControllerRef.current = controller;
+    void loadArtifactHealth(controller.signal).catch(() => undefined);
+  }, [loadArtifactHealth]);
 
   useEffect(() => {
     if (props.state !== "open" && props.state !== "opening") return;
@@ -255,33 +310,23 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   }, [props.state]);
 
   useEffect(() => {
-    if (props.state !== "open" && props.state !== "opening") return;
-    let cancelled = false;
-
-    const loadArtifactHealth = async () => {
-      try {
-        const res = await fetch("/api/runtime/foreign-trade/artifacts/health", {
-          cache: "no-store",
-        });
-        if (!res.ok) return;
-        const payload = (await res.json()) as {
-          ok?: boolean;
-          health?: ForeignTradeArtifactHealth[];
-        };
-        if (cancelled || !payload.ok || !Array.isArray(payload.health)) return;
-        setArtifactHealthById(
-          Object.fromEntries(payload.health.map((health) => [health.artifactId, health])),
-        );
-      } catch {
-        if (!cancelled) setArtifactHealthById({});
-      }
-    };
-
-    void loadArtifactHealth();
+    if (props.state !== "open" && props.state !== "opening") {
+      artifactHealthActiveRef.current = false;
+      artifactHealthRequestSequenceRef.current += 1;
+      artifactHealthControllerRef.current?.abort();
+      return;
+    }
+    artifactHealthActiveRef.current = true;
+    const controller = new AbortController();
+    artifactHealthControllerRef.current?.abort();
+    artifactHealthControllerRef.current = controller;
+    void loadArtifactHealth(controller.signal).catch(() => undefined);
     return () => {
-      cancelled = true;
+      artifactHealthActiveRef.current = false;
+      artifactHealthRequestSequenceRef.current += 1;
+      controller.abort();
     };
-  }, [props.state]);
+  }, [loadArtifactHealth, props.state]);
 
   useEffect(() => {
     if (props.state !== "open" && props.state !== "opening") return;
@@ -290,6 +335,34 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     void hydrateTasksFromServer().then(sync);
     return subscribeTasks(sync);
   }, [props.state]);
+
+  useEffect(() => {
+    if (!cleaningRecordId || cleaningRecord || cleaningWriting) return;
+    pendingCleaningFocusRestoreRef.current = cleaningRecordId;
+    cleaningRecordIdRef.current = null;
+    setCleaningRecordId(null);
+  }, [cleaningRecord, cleaningRecordId, cleaningWriting]);
+
+  useEffect(() => {
+    if (!cleaningRecordId) return;
+    document.getElementById("cleaning-workspace-heading")?.focus();
+  }, [cleaningRecordId]);
+
+  useEffect(() => {
+    if (cleaningRecordId !== null) return;
+    const recordId = pendingCleaningFocusRestoreRef.current;
+    if (!recordId) return;
+    pendingCleaningFocusRestoreRef.current = null;
+    const origin = cleaningConfigureOriginRef.current;
+    if (origin?.recordId === recordId && origin.element?.isConnected) {
+      origin.element.focus();
+      return;
+    }
+    const label = `配置清洗：${recordId}`;
+    const fallback = Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-label]"))
+      .find((button) => button.getAttribute("aria-label") === label);
+    fallback?.focus();
+  }, [cleaningRecordId]);
 
   useEffect(() => {
     if (props.state !== "open" && props.state !== "opening") return;
@@ -438,6 +511,53 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     showToast("已生成清洗计划任务", "ok");
   };
 
+  const configureCleaning = (record: ForeignTradeValidationRecord) => {
+    if (cleaningWritingRef.current) return;
+    const focusedElement = document.activeElement;
+    cleaningConfigureOriginRef.current = {
+      recordId: record.id,
+      element: focusedElement instanceof HTMLButtonElement ? focusedElement : null,
+    };
+    cleaningRecordIdRef.current = record.id;
+    setCleaningRecordId(record.id);
+  };
+
+  const closeCleaning = () => {
+    if (cleaningWritingRef.current) return;
+    const recordId = cleaningRecordIdRef.current;
+    if (!recordId) return;
+    pendingCleaningFocusRestoreRef.current = recordId;
+    cleaningRecordIdRef.current = null;
+    setCleaningRecordId(null);
+  };
+
+  const handleCleaningWritingChange = (writing: boolean) => {
+    cleaningWritingRef.current = writing;
+    setCleaningWriting(writing);
+  };
+
+  const removeValidationRecord = (recordId: string) => {
+    if (cleaningWritingRef.current) return;
+    removeForeignTradeValidationRecord(recordId);
+    if (cleaningRecordIdRef.current === recordId) closeCleaning();
+  };
+
+  const clearValidationRecords = () => {
+    if (cleaningWritingRef.current) return;
+    clearForeignTradeValidationRecords();
+    if (cleaningRecordIdRef.current) closeCleaning();
+  };
+
+  const handleCleaningOutputCreated = (result: ForeignTradeCleaningExecutionResult) => {
+    recordForeignTradeValidationResult({
+      result: result.validation,
+      source: "artifact",
+      artifactId: "cleaned-lead-table",
+    });
+    refreshArtifactHealth();
+    showToast("已生成清洗产物", "ok");
+  };
+
   const copyText = (text: string, successMessage = "已复制到剪贴板") => {
     if (typeof navigator === "undefined" || !navigator.clipboard) {
       showToast("复制失败（浏览器权限）", "error");
@@ -557,10 +677,16 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
               onCopyText={copyText}
               onCreateDataContractTask={createDataContractTask}
               validationRecords={validationRecords}
-              onRemoveValidationRecord={removeForeignTradeValidationRecord}
-              onClearValidationRecords={clearForeignTradeValidationRecords}
+              onRemoveValidationRecord={removeValidationRecord}
+              onClearValidationRecords={clearValidationRecords}
               onCreateCleaningPlanTask={createCleaningPlanTask}
-              onConfigureCleaning={() => undefined}
+              onConfigureCleaning={configureCleaning}
+              cleaningRecord={cleaningRecord}
+              cleaningWriting={cleaningWriting}
+              onCloseCleaning={closeCleaning}
+              onCleaningWritingChange={handleCleaningWritingChange}
+              onCleaningOutputCreated={handleCleaningOutputCreated}
+              onViewCleaningArtifacts={() => setActiveTab("artifacts")}
             />
           ) : null}
         </main>

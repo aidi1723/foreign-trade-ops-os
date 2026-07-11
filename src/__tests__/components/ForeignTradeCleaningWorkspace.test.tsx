@@ -421,6 +421,12 @@ describe("ForeignTradeDataContracts cleaning action", () => {
     onClearValidationRecords: vi.fn(),
     onCreateCleaningPlanTask: vi.fn(),
     onConfigureCleaning: vi.fn(),
+    cleaningRecord: null,
+    cleaningWriting: false,
+    onCloseCleaning: vi.fn(),
+    onCleaningWritingChange: vi.fn(),
+    onCleaningOutputCreated: vi.fn(),
+    onViewCleaningArtifacts: vi.fn(),
   });
 
   it("shows configure only for valid, warning, and invalid lead contract anomalies", () => {

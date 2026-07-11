@@ -6,6 +6,7 @@ import type {
   DataContractValidationResult,
   DataContractValidationStatus,
 } from "@/lib/foreign-trade-data-contract-validation";
+import type { ForeignTradeCleaningExecutionResult } from "@/lib/foreign-trade-cleaning";
 import type { ForeignTradeValidationRecord } from "@/lib/foreign-trade-validation-records";
 import type { TaskRecord } from "@/lib/tasks";
 
@@ -26,10 +27,43 @@ const validationRecordMocks = vi.hoisted(() => ({
   clearForeignTradeValidationRecords: vi.fn(),
 }));
 
+const cleaningWorkspaceMocks = vi.hoisted(() => ({
+  props: null as null | {
+    record: ForeignTradeValidationRecord;
+    onClose: () => void;
+    onSavePlan: (validation: DataContractValidationResult) => void;
+    onCreated: (result: ForeignTradeCleaningExecutionResult) => void;
+    onWritingChange: (writing: boolean) => void;
+    onViewArtifacts: () => void;
+  },
+}));
+
 vi.mock("@/components/windows/AppWindowShell", () => ({
   AppWindowShell: ({ children, title }: { children: React.ReactNode; title: string }) => (
     <section aria-label={title}>{children}</section>
   ),
+}));
+
+vi.mock("@/components/apps/foreign-trade/ForeignTradeCleaningWorkspace", () => ({
+  ForeignTradeCleaningWorkspace: (props: NonNullable<typeof cleaningWorkspaceMocks.props>) => {
+    cleaningWorkspaceMocks.props = props;
+    return (
+      <section
+        aria-labelledby="cleaning-workspace-heading"
+        className="w-full"
+        data-testid="cleaning-workspace"
+      >
+        <h2 id="cleaning-workspace-heading" tabIndex={-1}>
+          配置清洗：{props.record.id}
+        </h2>
+        <button type="button" onClick={props.onClose}>关闭清洗工作区</button>
+        <button type="button" onClick={() => props.onSavePlan(props.record)}>
+          保存为清洗计划
+        </button>
+        <button type="button" onClick={props.onViewArtifacts}>查看产物</button>
+      </section>
+    );
+  },
 }));
 
 vi.mock("@/lib/workflow-runs", () => ({
@@ -105,6 +139,29 @@ function buildValidationRecord(
     artifactId: "cleaned-lead-table",
     createdAt: 1,
     updatedAt: 1,
+    ...overrides,
+  };
+}
+
+function buildCleaningExecutionResult(
+  overrides: Partial<ForeignTradeCleaningExecutionResult> = {},
+): ForeignTradeCleaningExecutionResult {
+  return {
+    outputDirectory: "/tmp/artifacts/cleaned-leads/run-1",
+    csvFilePath: "/tmp/artifacts/cleaned-leads/run-1/cleaned-leads.csv",
+    reportFilePath: "/tmp/artifacts/cleaned-leads/run-1/report.json",
+    manifestFilePath: "/tmp/artifacts/cleaned-leads/run-1/manifest.json",
+    sourceFingerprint: "source-fingerprint",
+    outputFingerprint: "output-fingerprint",
+    inputRowCount: 3,
+    outputRowCount: 2,
+    duplicateRowCount: 1,
+    validation: buildValidationResult({
+      contractId: "cleaned-lead",
+      contractTitle: "Cleaned Lead 清洗后线索",
+      filePath: "/tmp/artifacts/cleaned-leads/run-1/cleaned-leads.csv",
+      checkedAt: 2,
+    }),
     ...overrides,
   };
 }
@@ -249,6 +306,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     validationRecordMocks.recordForeignTradeValidationResult.mockReset();
     validationRecordMocks.removeForeignTradeValidationRecord.mockReset();
     validationRecordMocks.clearForeignTradeValidationRecords.mockReset();
+    cleaningWorkspaceMocks.props = null;
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => ({ ok: false, json: async () => ({ ok: false }) })),
@@ -675,6 +733,200 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(
       screen.getByRole("button", { name: "删除校验记录：extra-record" }),
     ).toBeInTheDocument();
+  });
+
+  it("opens one exact cleaning workspace, switches records, and restores configure focus on close", async () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "first-record", missingRequiredFields: ["country"] }),
+      buildValidationRecord({ id: "second-record", extraHeaders: ["legacy_owner"] }),
+    ];
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    const firstConfigure = screen.getByRole("button", { name: "配置清洗：first-record" });
+    fireEvent.click(firstConfigure);
+
+    await waitFor(() => expect(screen.getByRole("heading", { name: "配置清洗：first-record" })).toHaveFocus());
+    expect(screen.getAllByTestId("cleaning-workspace")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：second-record" }));
+    await waitFor(() => expect(screen.getByRole("heading", { name: "配置清洗：second-record" })).toHaveFocus());
+    expect(screen.queryByRole("heading", { name: "配置清洗：first-record" })).not.toBeInTheDocument();
+
+    const secondConfigure = screen.getByRole("button", { name: "配置清洗：second-record" });
+    fireEvent.click(screen.getByRole("button", { name: "关闭清洗工作区" }));
+    await waitFor(() => expect(secondConfigure).toHaveFocus());
+    expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument();
+  });
+
+  it("locks cleaning selection and validation-history mutations while writing, including stale callbacks", async () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "writing-record", missingRequiredFields: ["country"] }),
+      buildValidationRecord({ id: "other-record", extraHeaders: ["legacy_owner"] }),
+    ];
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：writing-record" }));
+    const staleClose = cleaningWorkspaceMocks.props?.onClose;
+    act(() => cleaningWorkspaceMocks.props?.onWritingChange(true));
+
+    expect(screen.getByRole("button", { name: "配置清洗：other-record" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "删除校验记录：writing-record" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "清空全部校验记录" })).toBeDisabled();
+    act(() => staleClose?.());
+    expect(screen.getByTestId("cleaning-workspace")).toBeInTheDocument();
+    expect(validationRecordMocks.removeForeignTradeValidationRecord).not.toHaveBeenCalled();
+    expect(validationRecordMocks.clearForeignTradeValidationRecords).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+
+    act(() => cleaningWorkspaceMocks.props?.onWritingChange(false));
+    expect(screen.getByRole("button", { name: "配置清洗：other-record" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "关闭清洗工作区" }));
+    await waitFor(() => expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument());
+  });
+
+  it("closes an unlocked selected workspace on remove or clear without deleting artifacts", async () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "selected-record", missingRequiredFields: ["country"] }),
+    ];
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const fetchMock = vi.fn(async (_input?: RequestInfo | URL) => emptyHealthResponse());
+    vi.stubGlobal("fetch", fetchMock);
+
+    const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：selected-record" }));
+    expect(screen.getByTestId("cleaning-workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "删除校验记录：selected-record" }));
+    expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument();
+    expect(validationRecordMocks.removeForeignTradeValidationRecord).toHaveBeenCalledWith("selected-record");
+
+    view.unmount();
+    validationRecordMocks.removeForeignTradeValidationRecord.mockClear();
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(2));
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：selected-record" }));
+    expect(screen.getByTestId("cleaning-workspace")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "清空全部校验记录" }));
+    expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument();
+    expect(validationRecordMocks.clearForeignTradeValidationRecords).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls.every(([input]) => String(input).includes("/health"))).toBe(true);
+  });
+
+  it("records a successful cleaning output once, refreshes artifacts, toasts, and opens the artifact tab", async () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "success-record", missingRequiredFields: ["country"] }),
+    ];
+    const fetchMock = vi.fn(async (_input?: RequestInfo | URL) => emptyHealthResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const result = buildCleaningExecutionResult();
+    const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：success-record" }));
+
+    await act(async () => cleaningWorkspaceMocks.props?.onCreated(result));
+    view.rerender(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledWith({
+      result: result.validation,
+      source: "artifact",
+      artifactId: "cleaned-lead-table",
+    });
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.filter(([input]) => String(input).includes("/artifacts/health")),
+      ).toHaveLength(2);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("已生成清洗产物");
+
+    fireEvent.click(screen.getByRole("button", { name: "查看产物" }));
+    expect(screen.getByRole("button", { name: "产物" })).toHaveClass("border-cyan-300");
+    expect(screen.getByRole("heading", { name: "清洗后客户表" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "校验历史" })).not.toBeInTheDocument();
+    expect(workflowRunMocks.createTask).not.toHaveBeenCalled();
+    expect(validationRecordMocks.removeForeignTradeValidationRecord).not.toHaveBeenCalled();
+    expect(validationRecordMocks.clearForeignTradeValidationRecords).not.toHaveBeenCalled();
+    expect(
+      fetchMock.mock.calls.some(([input]) =>
+        /send|batch|reply|publish|upload|delete|overwrite/i.test(String(input)),
+      ),
+    ).toBe(false);
+  });
+
+  it("aborts artifact health on cleanup and prevents an older response from replacing a successful refresh", async () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "refresh-record", missingRequiredFields: ["country"] }),
+    ];
+    const older = createDeferred<ReturnType<typeof artifactHealthResponse>>();
+    let artifactRequestCount = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.includes("/artifacts/health")) return Promise.resolve(emptyHealthResponse());
+      artifactRequestCount += 1;
+      if (artifactRequestCount === 1) return older.promise;
+      return Promise.resolve(artifactHealthResponse([{ name: "newest.csv", relativePath: "artifacts/leads/newest.csv", modifiedAt: 3, size: 32 }]));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    const firstArtifactCall = fetchMock.mock.calls.find(([input]) => String(input).includes("/artifacts/health"));
+    const firstSignal = firstArtifactCall?.[1]?.signal;
+    expect(firstSignal).toBeInstanceOf(AbortSignal);
+
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：refresh-record" }));
+    await act(async () => cleaningWorkspaceMocks.props?.onCreated(buildCleaningExecutionResult()));
+    fireEvent.click(screen.getByRole("button", { name: "查看产物" }));
+    await waitFor(() => expect(screen.getByText("artifacts/leads/newest.csv")).toBeInTheDocument());
+
+    await act(async () => older.resolve(artifactHealthResponse([{ name: "stale.csv", relativePath: "artifacts/leads/stale.csv", modifiedAt: 1, size: 16 }])));
+    expect(screen.queryByText("stale.csv")).not.toBeInTheDocument();
+    const latestArtifactCall = fetchMock.mock.calls
+      .filter(([input]) => String(input).includes("/artifacts/health"))
+      .at(-1);
+    const latestSignal = latestArtifactCall?.[1]?.signal;
+    expect(latestSignal?.aborted).toBe(false);
+    view.unmount();
+    expect(firstSignal?.aborted).toBe(true);
+    expect(latestSignal?.aborted).toBe(true);
+    expect(consoleError).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it("keeps the workspace full-width between history and contract cards and only saves plans on demand", async () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "ordered-record", missingRequiredFields: ["country"] }),
+    ];
+    const fetchMock = vi.fn(async (_input?: RequestInfo | URL) => emptyHealthResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：ordered-record" }));
+
+    const history = screen.getByRole("region", { name: "校验历史" });
+    const workspace = screen.getByTestId("cleaning-workspace");
+    const firstCard = screen
+      .getAllByRole("heading", { name: "Lead 客户线索" })
+      .find((heading) => heading.tagName === "H3")
+      ?.closest("article");
+    expect(firstCard).not.toBeNull();
+    expect(history.compareDocumentPosition(workspace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(workspace.compareDocumentPosition(firstCard as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(workspace).toHaveClass("w-full");
+
+    fireEvent.click(screen.getByRole("button", { name: "保存为清洗计划" }));
+    expect(workflowRunMocks.createTask).toHaveBeenCalledTimes(1);
+    expect(workflowRunMocks.createTask).toHaveBeenCalledWith(expect.objectContaining({
+      name: "外贸清洗计划：Lead 客户线索",
+      status: "queued",
+      workflowSource: "foreign-trade-ops",
+    }));
+    expect(fetchMock.mock.calls.some(([input]) => String(input).includes("/cleaning/execute"))).toBe(false);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
   });
 
   it("shows the required cockpit sections on the first screen", () => {

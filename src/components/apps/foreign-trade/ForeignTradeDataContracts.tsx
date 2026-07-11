@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Clipboard, FileText, SlidersHorizontal, Trash2 } from "lucide-react";
 
+import { ForeignTradeCleaningWorkspace } from "@/components/apps/foreign-trade/ForeignTradeCleaningWorkspace";
 import { ForeignTradeStatusBadge } from "@/components/apps/foreign-trade/ForeignTradeStatusBadge";
 import {
   isDataContractValidationResult,
@@ -21,6 +22,7 @@ import {
   buildDataContractCsvHeader,
   buildDataContractJsonTemplate,
 } from "@/lib/foreign-trade-control-actions";
+import type { ForeignTradeCleaningExecutionResult } from "@/lib/foreign-trade-cleaning";
 
 export type ForeignTradeDataContractsProps = {
   validationRecords: ForeignTradeValidationRecord[];
@@ -30,6 +32,12 @@ export type ForeignTradeDataContractsProps = {
   onClearValidationRecords: () => void;
   onCreateCleaningPlanTask: (validation: DataContractValidationResult) => void;
   onConfigureCleaning: (record: ForeignTradeValidationRecord) => void;
+  cleaningRecord: ForeignTradeValidationRecord | null;
+  cleaningWriting: boolean;
+  onCloseCleaning: () => void;
+  onCleaningWritingChange: (writing: boolean) => void;
+  onCleaningOutputCreated: (result: ForeignTradeCleaningExecutionResult) => void;
+  onViewCleaningArtifacts: () => void;
 };
 
 type DataContractCardsProps = Pick<
@@ -243,6 +251,7 @@ function ValidationHistory({
   onClearValidationRecords: onClear,
   onCreateCleaningPlanTask,
   onConfigureCleaning,
+  actionsDisabled,
 }: Pick<
   ForeignTradeDataContractsProps,
   | "validationRecords"
@@ -250,7 +259,7 @@ function ValidationHistory({
   | "onClearValidationRecords"
   | "onCreateCleaningPlanTask"
   | "onConfigureCleaning"
->) {
+> & { actionsDisabled: boolean }) {
   const [contractFilter, setContractFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState<
     "all" | ForeignTradeValidationRecord["status"]
@@ -288,6 +297,7 @@ function ValidationHistory({
   );
 
   const clearHistory = () => {
+    if (actionsDisabled) return;
     if (
       window.confirm(
         "只清空校验历史，不会删除或修改任何 CSV 文件。确认继续？",
@@ -350,7 +360,7 @@ function ValidationHistory({
           <button
             type="button"
             onClick={clearHistory}
-            disabled={records.length === 0}
+            disabled={records.length === 0 || actionsDisabled}
             aria-label="清空全部校验记录"
             className="inline-flex h-9 max-w-full items-center gap-2 rounded-md border border-rose-400/30 bg-rose-400/10 px-3 text-sm text-rose-100 transition hover:bg-rose-400/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
           >
@@ -419,10 +429,13 @@ function ValidationHistory({
                   {canConfigureCleaning ? (
                     <button
                       type="button"
-                      onClick={() => onConfigureCleaning(record)}
+                      onClick={() => {
+                        if (!actionsDisabled) onConfigureCleaning(record);
+                      }}
+                      disabled={actionsDisabled}
                       title="配置清洗"
                       aria-label={`配置清洗：${record.id}`}
-                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-amber-300/30 bg-amber-300/10 text-amber-100 transition hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60"
+                      className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-amber-300/30 bg-amber-300/10 text-amber-100 transition hover:bg-amber-300/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/60 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
                     >
                       <SlidersHorizontal className="h-4 w-4" />
                     </button>
@@ -439,10 +452,13 @@ function ValidationHistory({
                   ) : null}
                   <button
                     type="button"
-                    onClick={() => onRemove(record.id)}
+                    onClick={() => {
+                      if (!actionsDisabled) onRemove(record.id);
+                    }}
+                    disabled={actionsDisabled}
                     title="删除校验记录"
                     aria-label={`删除校验记录：${record.id}`}
-                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-rose-400/30 bg-rose-400/10 text-rose-100 transition hover:bg-rose-400/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60"
+                    className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-rose-400/30 bg-rose-400/10 text-rose-100 transition hover:bg-rose-400/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-300/60 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500"
                   >
                     <Trash2 className="h-4 w-4" />
                   </button>
@@ -465,7 +481,18 @@ export function ForeignTradeDataContracts(props: ForeignTradeDataContractsProps)
         onClearValidationRecords={props.onClearValidationRecords}
         onCreateCleaningPlanTask={props.onCreateCleaningPlanTask}
         onConfigureCleaning={props.onConfigureCleaning}
+        actionsDisabled={props.cleaningWriting}
       />
+      {props.cleaningRecord ? (
+        <ForeignTradeCleaningWorkspace
+          record={props.cleaningRecord}
+          onClose={props.onCloseCleaning}
+          onSavePlan={props.onCreateCleaningPlanTask}
+          onCreated={props.onCleaningOutputCreated}
+          onWritingChange={props.onCleaningWritingChange}
+          onViewArtifacts={props.onViewCleaningArtifacts}
+        />
+      ) : null}
       <DataContractCards
         onCopyText={props.onCopyText}
         onCreateDataContractTask={props.onCreateDataContractTask}

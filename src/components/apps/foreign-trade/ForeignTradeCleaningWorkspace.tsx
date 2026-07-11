@@ -301,7 +301,7 @@ export function ForeignTradeCleaningWorkspace({
     <section aria-labelledby="cleaning-workspace-heading" className="w-full rounded-lg border border-white/10 bg-white/[0.04] p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 id="cleaning-workspace-heading" className="text-lg font-semibold text-white">配置清洗</h2>
+          <h2 id="cleaning-workspace-heading" tabIndex={-1} className="text-lg font-semibold text-white outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60">配置清洗</h2>
           <p className="mt-1 break-all font-mono text-xs text-cyan-100">{activeRecord.filePath}</p>
         </div>
         <button type="button" title="关闭清洗工作区" aria-label="关闭清洗工作区" disabled={writing} onClick={onClose} className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60 disabled:text-zinc-600"><X className="h-4 w-4" /></button>
