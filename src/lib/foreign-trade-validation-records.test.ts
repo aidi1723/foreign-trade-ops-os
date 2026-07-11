@@ -201,6 +201,40 @@ describe("foreign trade validation records", () => {
     expect(getForeignTradeValidationRecords()).toEqual([]);
   });
 
+  it("does not retry a failed authoritative upsert in the background", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), {
+      status: 503,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    await expect(recordForeignTradeValidationResultAuthoritatively({
+      result: result(10),
+      source: "data-contract",
+    })).rejects.toThrow("persistence failed");
+    await vi.runAllTimersAsync();
+    await flushAsyncWork();
+
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+  });
+
+  it("returns the authoritative record when local caching fails", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage unavailable");
+    });
+
+    const authoritativeRecord = await recordForeignTradeValidationResultAuthoritatively({
+      result: result(10),
+      source: "data-contract",
+    });
+
+    expect(authoritativeRecord).toMatchObject({
+      ...result(10),
+      source: "data-contract",
+    });
+    expect(setItem).toHaveBeenCalled();
+  });
+
   it("validates complete records and rejects malformed runtime fields", () => {
     const record = validationRecord("record-1");
     expect(isForeignTradeValidationRecord(record)).toBe(true);

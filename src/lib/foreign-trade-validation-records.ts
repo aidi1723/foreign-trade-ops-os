@@ -390,15 +390,10 @@ export async function recordForeignTradeValidationResultAuthoritatively(
   input: RecordForeignTradeValidationResultInput,
 ) {
   const record = buildForeignTradeValidationRecord(input);
-  const persisted = await validationRecordState.syncItemToServer(record);
-  if (!persisted) {
-    throw new Error("Foreign trade validation record persistence failed");
-  }
-  const authoritativeRecord = validationRecordState
-    .getItems()
-    .find((candidate) => candidate.id === record.id);
+  const authoritativeRecord = await validationRecordState
+    .upsertItemToServerAuthoritatively(record);
   if (!authoritativeRecord) {
-    throw new Error("Foreign trade validation record was not accepted");
+    throw new Error("Foreign trade validation record persistence failed");
   }
   return authoritativeRecord;
 }

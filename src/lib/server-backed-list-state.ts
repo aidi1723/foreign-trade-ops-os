@@ -339,8 +339,14 @@ export function createServerBackedListState<
             nextRetryAt: Date.now() + nextRetryDelay(attempt + 1),
           });
         } else {
+          pendingOps.delete(item.id);
+          const nextRetryAt = Math.min(
+            ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
+          );
           writeSyncStatus({
             lastError: `upsert failed: ${res.status}`,
+            pendingCount: pendingOps.size,
+            nextRetryAt: Number.isFinite(nextRetryAt) ? nextRetryAt : null,
             phase: pendingOps.size > 0 ? "retrying" : "idle",
           });
         }
@@ -386,6 +392,64 @@ export function createServerBackedListState<
         nextRetryAt: Date.now() + nextRetryDelay(attempt + 1),
       });
       return false;
+    }
+  }
+
+  async function upsertItemToServerAuthoritatively(item: TItem): Promise<TItem | null> {
+    writeSyncStatus({
+      lastAttemptAt: Date.now(),
+      phase: pendingOps.size > 0 ? "retrying" : "syncing",
+    });
+    try {
+      const res = await fetch(buildAgentCoreApiUrl(config.upsertPath ?? config.listPath), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ [config.itemBodyKey]: item }),
+      });
+      const data = config.parseUpsertData(await res.json().catch(() => null));
+      if (!res.ok) {
+        if (res.status === 409 && data.tombstone) {
+          applyTombstone(data.tombstone);
+          emit();
+        }
+        writeSyncStatus({
+          lastError: `upsert failed: ${res.status}`,
+          phase: pendingOps.size > 0 ? "retrying" : "idle",
+        });
+        return null;
+      }
+      if (data.tombstone) {
+        applyTombstone(data.tombstone);
+        emit();
+        return null;
+      }
+      if (!data.item) {
+        writeSyncStatus({
+          lastError: `upsert failed: ${res.status}`,
+          phase: pendingOps.size > 0 ? "retrying" : "idle",
+        });
+        return null;
+      }
+
+      upsertLocalItem(data.item);
+      pendingOps.delete(item.id);
+      const nextRetryAt = Math.min(
+        ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
+      );
+      writeSyncStatus({
+        pendingCount: pendingOps.size,
+        nextRetryAt: Number.isFinite(nextRetryAt) ? nextRetryAt : null,
+        lastSuccessAt: Date.now(),
+        lastError: null,
+      });
+      emit();
+      return data.item;
+    } catch {
+      writeSyncStatus({
+        lastError: "upsert network failure",
+        phase: pendingOps.size > 0 ? "retrying" : "idle",
+      });
+      return null;
     }
   }
 
@@ -612,6 +676,7 @@ export function createServerBackedListState<
     saveLocal,
     upsertLocalItem,
     syncItemToServer,
+    upsertItemToServerAuthoritatively,
     removeItemOnServer,
     hydrateFromServer,
     flushPendingOps,

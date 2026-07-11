@@ -1472,17 +1472,17 @@ function Artifacts({
         throw new Error("invalid validation response");
       }
       const result = payload.result;
+      await recordForeignTradeValidationResultAuthoritatively({
+        result,
+        source: "artifact",
+        artifactId,
+      });
       if (isLatestRequest()) {
         setValidationByFilePath((current) => ({
           ...current,
           [filePath]: result,
         }));
       }
-      await recordForeignTradeValidationResultAuthoritatively({
-        result,
-        source: "artifact",
-        artifactId,
-      });
     } catch {
       if (isLatestRequest()) {
         setValidationErrorByFilePath((current) => ({

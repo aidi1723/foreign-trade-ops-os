@@ -306,6 +306,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       validationRecordMocks.unsubscribeForeignTradeValidationRecords,
     );
     validationRecordMocks.recordForeignTradeValidationResult.mockReset();
+    validationRecordMocks.recordForeignTradeValidationResult.mockResolvedValue(undefined);
     validationRecordMocks.removeForeignTradeValidationRecord.mockReset();
     validationRecordMocks.clearForeignTradeValidationRecords.mockReset();
     cleaningWorkspaceMocks.props = null;
@@ -1008,6 +1009,63 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
         /send|batch|reply|publish|upload|delete|overwrite/i.test(String(input)),
       ),
     ).toBe(false);
+  });
+
+  it("waits for cleaning output history persistence before reporting success", async () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "pending-history-record", missingRequiredFields: ["country"] }),
+    ];
+    const persistence = createDeferred<void>();
+    validationRecordMocks.recordForeignTradeValidationResult.mockReturnValueOnce(
+      persistence.promise,
+    );
+    const fetchMock = vi.fn(async (_input?: RequestInfo | URL) => emptyHealthResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const result = buildCleaningExecutionResult();
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：pending-history-record" }));
+
+    const created = cleaningWorkspaceMocks.props?.onCreated(result);
+    await act(async () => Promise.resolve());
+    expect(screen.queryByText("已生成清洗产物")).not.toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input).includes("/artifacts/health")),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      persistence.resolve();
+      await created;
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("已生成清洗产物");
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input).includes("/artifacts/health")),
+    ).toHaveLength(2);
+  });
+
+  it("keeps cleaning output success when history persistence fails", async () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "failed-history-record", missingRequiredFields: ["country"] }),
+    ];
+    validationRecordMocks.recordForeignTradeValidationResult.mockRejectedValueOnce(
+      new Error("state unavailable"),
+    );
+    const fetchMock = vi.fn(async (_input?: RequestInfo | URL) => emptyHealthResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const result = buildCleaningExecutionResult();
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：failed-history-record" }));
+
+    await act(async () => {
+      await cleaningWorkspaceMocks.props?.onCreated(result);
+    });
+
+    expect(await screen.findByText("清洗产物已生成，但校验记录同步失败")).toBeInTheDocument();
+    expect(screen.queryByText("生成新文件失败，请重试")).not.toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.filter(([input]) => String(input).includes("/artifacts/health")),
+    ).toHaveLength(2);
   });
 
   it("aborts artifact health on cleanup and prevents an older response from replacing a successful refresh", async () => {
@@ -1870,6 +1928,37 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       expect(validationRecordMocks.recordForeignTradeValidationResult).not.toHaveBeenCalled();
     },
   );
+
+  it("does not expose an artifact validation result when history persistence fails", async () => {
+    const validationResult = buildValidationResult({
+      status: "invalid",
+      missingFields: ["duplicate_key"],
+      missingRequiredFields: ["duplicate_key"],
+      message: "缺少必填字段：duplicate_key",
+    });
+    validationRecordMocks.recordForeignTradeValidationResult.mockRejectedValueOnce(
+      new Error("state unavailable"),
+    );
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/artifacts/health")) return artifactHealthResponse();
+      if (url.includes("/data-contracts/validate")) {
+        return { ok: true, json: async () => ({ ok: true, result: validationResult }) };
+      }
+      return emptyHealthResponse();
+    }));
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    const inspectButton = await screen.findByRole("button", {
+      name: "检查此产物字段：artifacts/leads/sample.csv",
+    });
+
+    fireEvent.click(inspectButton);
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("检查失败，请重试");
+    expect(screen.queryByText(validationResult.message)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "生成清洗计划" })).not.toBeInTheDocument();
+  });
 
   it.each(["payload-not-ok", "missing-result", "fetch-reject"] as const)(
     "shows a contract-local error and skips history for %s failures",

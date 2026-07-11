@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createServerBackedListState } from "@/lib/server-backed-list-state";
+import {
+  createServerBackedListState,
+  getServerBackedSyncStatus,
+} from "@/lib/server-backed-list-state";
 
 type Item = {
   id: string;
@@ -34,6 +37,7 @@ function createState() {
         tombstone: payload?.data?.tombstone ?? null,
       };
     },
+    retryBaseMs: 100,
   });
 }
 
@@ -79,5 +83,26 @@ describe("server-backed list state", () => {
     await expect(state.syncItemToServer(item)).resolves.toBe(false);
     expect(state.getItems()).toEqual([]);
     expect(state.getPendingSyncCount()).toBe(0);
+  });
+
+  it("settles a queued upsert when its retry receives a terminal response", async () => {
+    const item: Item = { id: "item-1", updatedAt: 1, value: "pending" };
+    vi.setSystemTime(0);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 400 })));
+    const state = createState();
+
+    await expect(state.syncItemToServer(item)).resolves.toBe(false);
+    expect(state.getPendingSyncCount()).toBe(1);
+    vi.setSystemTime(100);
+    await state.flushPendingOps();
+
+    expect(state.getPendingSyncCount()).toBe(0);
+    expect(getServerBackedSyncStatus("server-backed-list-state-http-failure-test")).toMatchObject({
+      pendingCount: 0,
+      nextRetryAt: null,
+      phase: "idle",
+    });
   });
 });
