@@ -5,6 +5,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -13,6 +14,32 @@ import os from "node:os";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const fsFailureHooks = vi.hoisted(() => ({
+  writeBasename: null as string | null,
+  failRename: false,
+  writes: [] as string[],
+  renames: 0,
+}));
+
+vi.mock("node:fs/promises", async () => {
+  const actual = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+  return {
+    ...actual,
+    writeFile: async (...args: Parameters<typeof actual.writeFile>) => {
+      fsFailureHooks.writes.push(path.basename(String(args[0])));
+      if (fsFailureHooks.writeBasename === path.basename(String(args[0]))) {
+        throw new Error(`simulated ${fsFailureHooks.writeBasename} write failure`);
+      }
+      return actual.writeFile(...args);
+    },
+    rename: async (...args: Parameters<typeof actual.rename>) => {
+      fsFailureHooks.renames += 1;
+      if (fsFailureHooks.failRename) throw new Error("simulated rename failure");
+      return actual.rename(...args);
+    },
+  };
+});
 
 import {
   type ForeignTradeCleaningPreview,
@@ -37,7 +64,9 @@ let projectRoot: string;
 let sourceRoot: string;
 
 beforeEach(async () => {
-  temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "foreign-trade-cleaning-output-"));
+  temporaryDirectory = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "foreign-trade-cleaning-output-")),
+  );
   projectRoot = path.join(temporaryDirectory, "project");
   sourceRoot = path.join(temporaryDirectory, "sources");
   await mkdir(projectRoot);
@@ -45,6 +74,10 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  fsFailureHooks.writeBasename = null;
+  fsFailureHooks.failRename = false;
+  fsFailureHooks.writes = [];
+  fsFailureHooks.renames = 0;
   vi.restoreAllMocks();
   await rm(temporaryDirectory, { recursive: true, force: true });
 });
@@ -105,6 +138,13 @@ function validation(status: "valid" | "warning" = "valid"): DataContractValidati
   };
 }
 
+function manifestOutputs() {
+  return [
+    { relativePath: "cleaned-leads.csv", sha256: "b".repeat(64), size: 42 },
+    { relativePath: "report.md", sha256: "c".repeat(64), size: 84 },
+  ];
+}
+
 async function writeSource(content = [
   "lead_id,company_name,email,private_note",
   "lead-1,Private Customer,customer-fixture@example.com,secret sample",
@@ -148,10 +188,38 @@ async function outputEntries() {
   }
 }
 
+async function preparePreservedOutputState() {
+  const outputRoot = path.join(projectRoot, "artifacts", "cleaned-leads");
+  const existingVersion = path.join(outputRoot, "20200101-000000");
+  const otherTemp = path.join(outputRoot, ".tmp-cleaning-other-request");
+  await mkdir(existingVersion, { recursive: true });
+  await mkdir(otherTemp);
+  await writeFile(path.join(existingVersion, "keep.txt"), "existing version");
+  await writeFile(path.join(otherTemp, "keep.txt"), "other request");
+  await writeFile(path.join(outputRoot, "unrelated.txt"), "unrelated");
+  return outputRoot;
+}
+
+async function expectPreservedFailureState(sourceFilePath: string, sourceBytes: Buffer) {
+  expect((await outputEntries()).sort()).toEqual([
+    ".tmp-cleaning-other-request",
+    "20200101-000000",
+    "unrelated.txt",
+  ]);
+  await expect(readFile(sourceFilePath)).resolves.toEqual(sourceBytes);
+  await expect(readFile(path.join(
+    projectRoot,
+    "artifacts",
+    "cleaned-leads",
+    "20200101-000000",
+    "keep.txt",
+  ), "utf8")).resolves.toBe("existing version");
+}
+
 describe("cleaning report and manifest builders", () => {
   it("builds aggregate-only output metadata and defensive copies", () => {
     const sourceFilePath = "/sources/customer-fixture.csv";
-    const output = [{ relativePath: "cleaned-leads.csv", sha256: "b".repeat(64), size: 42 }];
+    const output = manifestOutputs();
     const sourcePreview = preview();
     const sourceValidation = validation("warning");
     const manifest = buildForeignTradeCleaningManifest({
@@ -211,7 +279,7 @@ describe("cleaning report and manifest builders", () => {
       sourceSize: 1,
       sourceValidationRecordId: "record",
       preview: preview(),
-      outputs: [],
+      outputs: manifestOutputs(),
       validation: { ...validation(), status: "invalid" },
     })).toThrow(ForeignTradeCleaningError);
   });
@@ -226,11 +294,63 @@ describe("cleaning report and manifest builders", () => {
         sourceSize: 1,
         sourceValidationRecordId: "record",
         preview: preview(),
-        outputs: [{ relativePath, sha256: "b".repeat(64), size: 1 }],
+        outputs: [
+          { relativePath, sha256: "b".repeat(64), size: 1 },
+          manifestOutputs()[1],
+        ],
         validation: validation(),
       })).toThrow(ForeignTradeCleaningError);
     },
   );
+
+  it.each([
+    ["missing report", [manifestOutputs()[0]]],
+    ["duplicate CSV", [manifestOutputs()[0], manifestOutputs()[0]]],
+    ["manifest self hash", [manifestOutputs()[0], {
+      relativePath: "manifest.json",
+      sha256: "c".repeat(64),
+      size: 84,
+    }]],
+    ["extra output", [...manifestOutputs(), {
+      relativePath: "extra.txt",
+      sha256: "d".repeat(64),
+      size: 1,
+    }]],
+    ["nested output", [manifestOutputs()[0], {
+      ...manifestOutputs()[1],
+      relativePath: "nested/report.md",
+    }]],
+  ])("rejects %s output metadata", (_name, outputs) => {
+    expect(() => buildForeignTradeCleaningManifest({
+      createdAt: fixedTime,
+      sourceFilePath: "/source.csv",
+      sourceFingerprint: "a".repeat(64),
+      sourceSize: 1,
+      sourceValidationRecordId: "record",
+      preview: preview(),
+      outputs,
+      validation: validation(),
+    })).toThrow(ForeignTradeCleaningError);
+  });
+
+  it.each([
+    ["uppercase hash", { ...manifestOutputs()[0], sha256: "A".repeat(64) }],
+    ["short hash", { ...manifestOutputs()[0], sha256: "b".repeat(63) }],
+    ["negative size", { ...manifestOutputs()[0], size: -1 }],
+    ["fractional size", { ...manifestOutputs()[0], size: 1.5 }],
+    ["unsafe integer size", { ...manifestOutputs()[0], size: Number.MAX_SAFE_INTEGER + 1 }],
+  ])("rejects %s", (_name, invalidOutput) => {
+    expect(() => buildForeignTradeCleaningManifest({
+      createdAt: fixedTime,
+      sourceFilePath: "/source.csv",
+      sourceFingerprint: "a".repeat(64),
+      sourceSize: 1,
+      sourceValidationRecordId: "record",
+      preview: preview(),
+      outputs: [invalidOutput, manifestOutputs()[1]],
+      validation: validation(),
+    })).toThrow(ForeignTradeCleaningError);
+  });
 });
 
 describe("executeForeignTradeCleaningOutput", () => {
@@ -342,6 +462,21 @@ describe("executeForeignTradeCleaningOutput", () => {
     expect(await readdir(outside)).toEqual([]);
   });
 
+  it("rejects a configured project root beneath a symlinked ancestor", async () => {
+    const sourceFilePath = await writeSource();
+    const sourceFingerprint = sha256(await readFile(sourceFilePath));
+    const realParent = path.join(temporaryDirectory, "real-parent");
+    const realProject = path.join(realParent, "project");
+    const linkedParent = path.join(temporaryDirectory, "linked-parent");
+    await mkdir(realProject, { recursive: true });
+    await symlink(realParent, linkedParent);
+    projectRoot = path.join(linkedParent, "project");
+
+    await expectCleaningError(execute(sourceFilePath, sourceFingerprint), "UNSAFE_PATH");
+
+    expect(await readdir(realProject)).toEqual([]);
+  });
+
   it("maps malformed processing to its typed error and preserves source, existing versions, unrelated files and temps", async () => {
     const sourceFilePath = await writeSource("lead_id,company_name,email\n1,Private Customer,x@example.com\nmalformed,row,extra,value");
     const before = await readFile(sourceFilePath);
@@ -386,6 +521,67 @@ describe("executeForeignTradeCleaningOutput", () => {
 
     expect(await outputEntries()).toEqual([]);
     await expect(readFile(sourceFilePath)).resolves.toEqual(before);
+  });
+
+  it.each(["UNSAFE_PATH", "WRITE_FAILED"] as const)(
+    "preserves a typed %s validator failure",
+    async (code) => {
+      const sourceFilePath = await writeSource();
+      const before = await readFile(sourceFilePath);
+      await preparePreservedOutputState();
+      vi.spyOn(validator, "validateDataContractCsvFile").mockRejectedValueOnce(
+        new ForeignTradeCleaningError(code, "typed validator failure"),
+      );
+
+      await expectCleaningError(execute(sourceFilePath, sha256(before)), code);
+
+      await expectPreservedFailureState(sourceFilePath, before);
+    },
+  );
+
+  it.each([
+    ["typed cleaner write", new ForeignTradeCleaningError("WRITE_FAILED", "typed writer failure")],
+    ["raw cleaner write", new Error("raw writer failure")],
+  ])("cleans only request state after %s failure", async (_name, failure) => {
+    const sourceFilePath = await writeSource();
+    const before = await readFile(sourceFilePath);
+    await preparePreservedOutputState();
+    vi.spyOn(cleaner, "writeForeignTradeCleanedCsv").mockRejectedValueOnce(failure);
+
+    await expectCleaningError(execute(sourceFilePath, sha256(before)), "WRITE_FAILED");
+
+    await expectPreservedFailureState(sourceFilePath, before);
+  });
+
+  it.each(["report.md", "manifest.json"])(
+    "cleans only request state after %s write failure",
+    async (basename) => {
+      const sourceFilePath = await writeSource();
+      const before = await readFile(sourceFilePath);
+      await preparePreservedOutputState();
+      fsFailureHooks.writeBasename = basename;
+
+      const execution = execute(sourceFilePath, sha256(before));
+      await execution.catch(() => undefined);
+      expect(fsFailureHooks.writes).toContain(basename);
+      await expectCleaningError(execution, "WRITE_FAILED");
+
+      await expectPreservedFailureState(sourceFilePath, before);
+    },
+  );
+
+  it("cleans request temp and reservation lock after rename failure", async () => {
+    const sourceFilePath = await writeSource();
+    const before = await readFile(sourceFilePath);
+    await preparePreservedOutputState();
+    fsFailureHooks.failRename = true;
+
+    const execution = execute(sourceFilePath, sha256(before));
+    await execution.catch(() => undefined);
+    expect(fsFailureHooks.renames).toBe(1);
+    await expectCleaningError(execution, "WRITE_FAILED");
+
+    await expectPreservedFailureState(sourceFilePath, before);
   });
 
   it("rejects a non-directory configured project root", async () => {

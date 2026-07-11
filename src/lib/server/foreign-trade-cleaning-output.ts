@@ -1,16 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  open,
-  realpath,
-  rename,
-  rm,
-  unlink,
-  writeFile,
-  type FileHandle,
-} from "node:fs/promises";
+import * as fs from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -152,16 +141,20 @@ export function buildForeignTradeCleaningManifest(input: {
   validation: DataContractValidationResult;
 }): CleaningManifestV1 {
   acceptedValidation(input.validation);
-  if (input.outputs.some(({ relativePath }) => {
-    const normalized = path.posix.normalize(relativePath);
-    return (
-      relativePath === "" ||
-      relativePath.includes("\\") ||
-      path.posix.isAbsolute(relativePath) ||
-      normalized === ".." ||
-      normalized.startsWith("../")
-    );
-  })) {
+  const expectedOutputPaths = new Set(["cleaned-leads.csv", "report.md"]);
+  const actualOutputPaths = new Set(input.outputs.map(({ relativePath }) => relativePath));
+  const hasInvalidOutput = (
+    input.outputs.length !== expectedOutputPaths.size ||
+    actualOutputPaths.size !== expectedOutputPaths.size ||
+    [...expectedOutputPaths].some((relativePath) => !actualOutputPaths.has(relativePath)) ||
+    input.outputs.some(({ relativePath, sha256, size }) => (
+      !expectedOutputPaths.has(relativePath) ||
+      !/^[0-9a-f]{64}$/.test(sha256) ||
+      !Number.isSafeInteger(size) ||
+      size < 0
+    ))
+  );
+  if (hasInvalidOutput) {
     throw typedError("UNSAFE_PATH", UNSAFE_PATH_MESSAGE);
   }
   return {
@@ -208,13 +201,24 @@ async function canonicalProjectRoot(configuredRoot?: string) {
     ?.localPath;
   if (!projectRoot || !path.isAbsolute(projectRoot)) throw typedError("UNSAFE_PATH", UNSAFE_PATH_MESSAGE);
   try {
-    const rootStat = await lstat(projectRoot);
+    const resolvedRoot = path.resolve(projectRoot);
+    const parsedRoot = path.parse(resolvedRoot);
+    let componentPath = parsedRoot.root;
+    const components = resolvedRoot.slice(parsedRoot.root.length).split(path.sep).filter(Boolean);
+    const rootStat = await fs.lstat(componentPath);
     if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
       throw typedError("UNSAFE_PATH", UNSAFE_PATH_MESSAGE);
     }
+    for (const component of components) {
+      componentPath = path.join(componentPath, component);
+      const componentStat = await fs.lstat(componentPath);
+      if (componentStat.isSymbolicLink() || !componentStat.isDirectory()) {
+        throw typedError("UNSAFE_PATH", UNSAFE_PATH_MESSAGE);
+      }
+    }
     return {
-      path: path.resolve(projectRoot),
-      canonicalPath: await realpath(projectRoot),
+      path: resolvedRoot,
+      canonicalPath: await fs.realpath(resolvedRoot),
     };
   } catch (error) {
     if (error instanceof ForeignTradeCleaningError) throw error;
@@ -226,15 +230,15 @@ async function safeChildDirectory(canonicalRoot: string, parent: string, segment
   const target = path.join(parent, segment);
   try {
     try {
-      await mkdir(target);
+      await fs.mkdir(target);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    const targetStat = await lstat(target);
+    const targetStat = await fs.lstat(target);
     if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) {
       throw typedError("UNSAFE_PATH", UNSAFE_PATH_MESSAGE);
     }
-    const canonical = await realpath(target);
+    const canonical = await fs.realpath(target);
     if (!isInside(canonicalRoot, canonical)) throw typedError("UNSAFE_PATH", UNSAFE_PATH_MESSAGE);
     return target;
   } catch (error) {
@@ -263,7 +267,7 @@ function isCollision(error: unknown) {
 
 async function exists(target: string) {
   try {
-    await lstat(target);
+    await fs.lstat(target);
     return true;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
@@ -277,17 +281,17 @@ async function publishTempDirectory(outputRoot: string, tempDirectory: string, c
     const name = suffix === 1 ? timestamp : `${timestamp}-${suffix}`;
     const candidate = path.join(outputRoot, name);
     const lockPath = path.join(outputRoot, `.${name}.lock`);
-    let lock: FileHandle | undefined;
+    let lock: fs.FileHandle | undefined;
     try {
       try {
-        lock = await open(lockPath, "wx");
+        lock = await fs.open(lockPath, "wx");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
         throw error;
       }
       if (await exists(candidate)) continue;
       try {
-        await rename(tempDirectory, candidate);
+        await fs.rename(tempDirectory, candidate);
         return candidate;
       } catch (error) {
         if (isCollision(error)) continue;
@@ -295,7 +299,7 @@ async function publishTempDirectory(outputRoot: string, tempDirectory: string, c
       }
     } finally {
       await lock?.close().catch(() => undefined);
-      if (lock) await unlink(lockPath).catch(() => undefined);
+      if (lock) await fs.unlink(lockPath).catch(() => undefined);
     }
   }
 }
@@ -306,7 +310,7 @@ async function cleanupOwnedTemp(outputRoot: string, tempDirectory: string | unde
     path.dirname(tempDirectory) !== outputRoot ||
     !path.basename(tempDirectory).startsWith(".tmp-cleaning-")
   ) return;
-  await rm(tempDirectory, { recursive: true, force: true }).catch(() => undefined);
+  await fs.rm(tempDirectory, { recursive: true, force: true }).catch(() => undefined);
 }
 
 function mapExecutionError(error: unknown) {
@@ -338,7 +342,7 @@ export async function executeForeignTradeCleaningOutput(input: {
     const projectRoot = await canonicalProjectRoot(input.projectRoot);
     const artifactsRoot = await safeChildDirectory(projectRoot.canonicalPath, projectRoot.path, "artifacts");
     outputRoot = await safeChildDirectory(projectRoot.canonicalPath, artifactsRoot, "cleaned-leads");
-    tempDirectory = await mkdtemp(path.join(outputRoot, ".tmp-cleaning-"));
+    tempDirectory = await fs.mkdtemp(path.join(outputRoot, ".tmp-cleaning-"));
     const csvStagingPath = path.join(tempDirectory, "cleaned-leads.csv");
 
     const written = await writeForeignTradeCleanedCsv({
@@ -360,7 +364,8 @@ export async function executeForeignTradeCleaningOutput(input: {
         now: () => createdAt.getTime(),
       });
       acceptedValidation(validation);
-    } catch {
+    } catch (error) {
+      if (error instanceof ForeignTradeCleaningError) throw error;
       throw typedError("OUTPUT_VALIDATION_FAILED", OUTPUT_VALIDATION_FAILED_MESSAGE);
     }
 
@@ -372,7 +377,7 @@ export async function executeForeignTradeCleaningOutput(input: {
     });
     const reportBytes = Buffer.from(report, "utf8");
     const reportPath = path.join(tempDirectory, "report.md");
-    await writeFile(reportPath, reportBytes, { flag: "wx" });
+    await fs.writeFile(reportPath, reportBytes, { flag: "wx" });
 
     const manifest = buildForeignTradeCleaningManifest({
       createdAt,
@@ -395,7 +400,7 @@ export async function executeForeignTradeCleaningOutput(input: {
       ],
       validation,
     });
-    await writeFile(
+    await fs.writeFile(
       path.join(tempDirectory, "manifest.json"),
       `${JSON.stringify(manifest, null, 2)}\n`,
       { flag: "wx" },
