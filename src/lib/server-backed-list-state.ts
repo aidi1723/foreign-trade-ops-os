@@ -311,6 +311,44 @@ export function createServerBackedListState<
     saveLocal([item, ...load().filter((existing) => existing.id !== item.id)]);
   }
 
+  function applyAuthoritativeLiveItem(item: TItem) {
+    const pending = pendingOps.get(item.id);
+    if (pending) {
+      const pendingVersion = pendingOperationVersion(pending);
+      if (
+        pendingVersion > item.updatedAt ||
+        (pending.kind === "delete" && pendingVersion === item.updatedAt)
+      ) {
+        return false;
+      }
+    }
+    const localItem = load().find((candidate) => candidate.id === item.id);
+    if (localItem && localItem.updatedAt > item.updatedAt) return false;
+
+    upsertLocalItem(item);
+    if (pending) {
+      const pendingVersion = pendingOperationVersion(pending);
+      const canSettle = pending.kind === "delete"
+        ? pendingVersion < item.updatedAt
+        : pendingVersion <= item.updatedAt;
+      if (canSettle && pendingOps.get(item.id) === pending) {
+        pendingOps.delete(item.id);
+      }
+    }
+    return true;
+  }
+
+  function writeCurrentPendingStatus() {
+    const nextRetryAt = Math.min(
+      ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
+    );
+    writeSyncStatus({
+      pendingCount: pendingOps.size,
+      nextRetryAt: Number.isFinite(nextRetryAt) ? nextRetryAt : null,
+      phase: pendingOps.size > 0 ? "retrying" : "idle",
+    });
+  }
+
   function applyTombstone(tombstone: TTombstone) {
     const next = (config.applyTombstones ?? defaultApplyTombstones)(load(), [tombstone]);
     saveLocal(next);
@@ -389,8 +427,10 @@ export function createServerBackedListState<
         return true;
       }
       if (data.item) {
-        upsertLocalItem(data.item);
-        clearPendingThroughVersion(item.id, data.item.updatedAt);
+        if (!applyAuthoritativeLiveItem(data.item)) {
+          writeCurrentPendingStatus();
+          return false;
+        }
         const nextRetryAt = Math.min(
           ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
         );
@@ -469,8 +509,10 @@ export function createServerBackedListState<
         return null;
       }
 
-      upsertLocalItem(data.item);
-      clearPendingThroughVersion(item.id, data.item.updatedAt);
+      if (!applyAuthoritativeLiveItem(data.item)) {
+        writeCurrentPendingStatus();
+        return null;
+      }
       const nextRetryAt = Math.min(
         ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
       );
@@ -564,8 +606,10 @@ export function createServerBackedListState<
         return true;
       }
       if (data.item) {
-        upsertLocalItem(data.item);
-        clearPendingThroughVersion(itemId, data.item.updatedAt);
+        if (!applyAuthoritativeLiveItem(data.item)) {
+          writeCurrentPendingStatus();
+          return false;
+        }
         const nextRetryAt = Math.min(
           ...Array.from(pendingOps.values()).map((operation) => operation.nextRetryAt),
         );

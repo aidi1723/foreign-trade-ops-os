@@ -199,6 +199,100 @@ describe("server-backed list state", () => {
     expect(state.getPendingSyncCount()).toBe(1);
   });
 
+  it("does not restore a live item over a same-version queued delete", async () => {
+    const item: Item = { id: "item-1", updatedAt: 1, value: "old" };
+    let resolveUpsert!: (response: Response) => void;
+    const upsertResponse = new Promise<Response>((resolve) => { resolveUpsert = resolve; });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockReturnValueOnce(upsertResponse)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 })));
+    const state = createState();
+    const upsert = state.syncItemToServer(item);
+    await Promise.resolve();
+    await state.removeItemOnServer(item.id, item.updatedAt);
+
+    resolveUpsert(new Response(JSON.stringify({ data: { item } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    await expect(upsert).resolves.toBe(false);
+    expect(state.getItems()).toEqual([]);
+    expect(state.getPendingSyncCount()).toBe(1);
+  });
+
+  it("does not overwrite a newer local and queued upsert with an older live item", async () => {
+    const oldItem: Item = { id: "item-1", updatedAt: 1, value: "old" };
+    const newItem: Item = { id: "item-1", updatedAt: 2, value: "new" };
+    let resolveOldUpsert!: (response: Response) => void;
+    const oldUpsertResponse = new Promise<Response>((resolve) => { resolveOldUpsert = resolve; });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockReturnValueOnce(oldUpsertResponse)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 })));
+    const state = createState();
+    const oldUpsert = state.syncItemToServer(oldItem);
+    await Promise.resolve();
+    state.upsertLocalItem(newItem);
+    await state.syncItemToServer(newItem);
+
+    resolveOldUpsert(new Response(JSON.stringify({ data: { item: oldItem } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+    await oldUpsert;
+
+    expect(state.getItems()).toEqual([newItem]);
+    expect(state.getPendingSyncCount()).toBe(1);
+  });
+
+  it("rejects an authoritative live item suppressed by a same-version delete", async () => {
+    const item: Item = { id: "item-1", updatedAt: 1, value: "old" };
+    let resolveAuthoritativeUpsert!: (response: Response) => void;
+    const authoritativeResponse = new Promise<Response>((resolve) => {
+      resolveAuthoritativeUpsert = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockReturnValueOnce(authoritativeResponse)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 })));
+    const state = createState();
+    const authoritativeUpsert = state.upsertItemToServerAuthoritatively(item);
+    await Promise.resolve();
+    await state.removeItemOnServer(item.id, item.updatedAt);
+
+    resolveAuthoritativeUpsert(new Response(JSON.stringify({ data: { item } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    await expect(authoritativeUpsert).resolves.toBeNull();
+    expect(state.getItems()).toEqual([]);
+    expect(state.getPendingSyncCount()).toBe(1);
+  });
+
+  it("accepts a newer authoritative live item over an older queued delete", async () => {
+    const item: Item = { id: "item-1", updatedAt: 2, value: "new" };
+    let resolveAuthoritativeUpsert!: (response: Response) => void;
+    const authoritativeResponse = new Promise<Response>((resolve) => {
+      resolveAuthoritativeUpsert = resolve;
+    });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockReturnValueOnce(authoritativeResponse)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 })));
+    const state = createState();
+    const authoritativeUpsert = state.upsertItemToServerAuthoritatively(item);
+    await Promise.resolve();
+    await state.removeItemOnServer(item.id, 1);
+
+    resolveAuthoritativeUpsert(new Response(JSON.stringify({ data: { item } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    await expect(authoritativeUpsert).resolves.toEqual(item);
+    expect(state.getItems()).toEqual([item]);
+    expect(state.getPendingSyncCount()).toBe(0);
+  });
+
   it("settles a queued delete when its retry receives a terminal response", async () => {
     vi.setSystemTime(0);
     vi.stubGlobal("fetch", vi.fn()
@@ -271,6 +365,28 @@ describe("server-backed list state", () => {
       updatedAt: number;
     };
     expect(retryBody.updatedAt).toBe(2);
+  });
+
+  it("does not apply a remove response item over a same-version queued delete", async () => {
+    const item: Item = { id: "item-1", updatedAt: 1, value: "server" };
+    let resolveOldDelete!: (response: Response) => void;
+    const oldDeleteResponse = new Promise<Response>((resolve) => { resolveOldDelete = resolve; });
+    vi.stubGlobal("fetch", vi.fn()
+      .mockReturnValueOnce(oldDeleteResponse)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 })));
+    const state = createState();
+    const oldDelete = state.removeItemOnServer(item.id, item.updatedAt);
+    await Promise.resolve();
+    await state.removeItemOnServer(item.id, item.updatedAt);
+
+    resolveOldDelete(new Response(JSON.stringify({ data: { item } }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    await expect(oldDelete).resolves.toBe(false);
+    expect(state.getItems()).toEqual([]);
+    expect(state.getPendingSyncCount()).toBe(1);
   });
 
   it("lets a newer upsert replace an older queued delete", async () => {
