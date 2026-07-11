@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 
-import type { ForeignTradeCleaningErrorCode, ForeignTradeCleaningRuleSet } from "@/lib/foreign-trade-cleaning";
+import type { ForeignTradeCleaningErrorCode } from "@/lib/foreign-trade-cleaning";
 import { rejectUnauthorizedLocalApiRequest } from "@/lib/server/api-security";
 import { ForeignTradeCleaningError } from "@/lib/server/foreign-trade-cleaning-error";
-import { executeForeignTradeCleaningFromRecord } from "@/lib/server/foreign-trade-cleaning-service";
+import {
+  executeForeignTradeCleaningFromRecord,
+  isForeignTradeCleaningRuleSetStructure,
+} from "@/lib/server/foreign-trade-cleaning-service";
 
 export const runtime = "nodejs";
 
@@ -11,7 +14,6 @@ const NO_STORE = { "Cache-Control": "no-store" };
 const REQUEST_KEYS = [
   "sourceValidationRecordId", "sourceFilePath", "targetContractId", "rules", "sourceFingerprint", "confirmed",
 ];
-const RULE_KEYS = ["fieldMappings", "trimValues", "extraFieldMode", "dedupeEnabled", "dedupeKeys"];
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const STATUS: Record<ForeignTradeCleaningErrorCode, number> = {
   INPUT_CHANGED: 409,
@@ -24,6 +26,7 @@ const STATUS: Record<ForeignTradeCleaningErrorCode, number> = {
   OUTPUT_VALIDATION_FAILED: 422,
 };
 const INVALID_MESSAGE = "The cleaning request is invalid";
+const UNAUTHORIZED_MESSAGE = "The cleaning request is not permitted";
 const WRITE_FAILED_MESSAGE = "The cleaning operation could not be completed";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -34,20 +37,12 @@ function exactKeys(value: Record<string, unknown>, keys: string[]) {
   return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }
 
-function isRules(value: unknown): value is ForeignTradeCleaningRuleSet {
-  if (!isRecord(value) || !exactKeys(value, RULE_KEYS) || !isRecord(value.fieldMappings)) return false;
-  return Object.values(value.fieldMappings).every((mapping) => mapping === null || typeof mapping === "string") &&
-    typeof value.trimValues === "boolean" &&
-    (value.extraFieldMode === "retain" || value.extraFieldMode === "remove") &&
-    typeof value.dedupeEnabled === "boolean" &&
-    Array.isArray(value.dedupeKeys) && value.dedupeKeys.every((key) => typeof key === "string");
-}
-
 function parseBody(value: unknown) {
   if (!isRecord(value) || !exactKeys(value, REQUEST_KEYS) ||
     typeof value.sourceValidationRecordId !== "string" || value.sourceValidationRecordId.trim() === "" ||
     typeof value.sourceFilePath !== "string" || value.sourceFilePath.trim() === "" ||
-    value.targetContractId !== "cleaned-lead" || !isRules(value.rules) ||
+    value.targetContractId !== "cleaned-lead" ||
+    !isForeignTradeCleaningRuleSetStructure(value.rules) ||
     typeof value.sourceFingerprint !== "string" || !SHA256_PATTERN.test(value.sourceFingerprint) ||
     value.confirmed !== true) return null;
   return {
@@ -72,7 +67,9 @@ function failure(cause: unknown) {
 
 export async function POST(req: Request) {
   const forbidden = rejectUnauthorizedLocalApiRequest(req);
-  if (forbidden) return forbidden;
+  if (forbidden) {
+    return failure(new ForeignTradeCleaningError("UNSAFE_PATH", UNAUTHORIZED_MESSAGE));
+  }
 
   try {
     const input = parseBody(await req.json());

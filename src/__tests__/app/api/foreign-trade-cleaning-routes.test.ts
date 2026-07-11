@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const serviceMocks = vi.hoisted(() => ({ preview: vi.fn(), execute: vi.fn() }));
-vi.mock("@/lib/server/foreign-trade-cleaning-service", () => ({
+vi.mock("@/lib/server/foreign-trade-cleaning-service", async () => ({
+  ...await vi.importActual<typeof import("@/lib/server/foreign-trade-cleaning-service")>(
+    "@/lib/server/foreign-trade-cleaning-service",
+  ),
   previewForeignTradeCleaningFromRecord: serviceMocks.preview,
   executeForeignTradeCleaningFromRecord: serviceMocks.execute,
 }));
@@ -113,6 +116,18 @@ async function expectError(response: Response, status: number, code: string) {
   });
 }
 
+async function expectUnauthorized(response: Response) {
+  expect(response.status).toBe(403);
+  expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(await response.json()).toEqual({
+    ok: false,
+    error: {
+      code: "UNSAFE_PATH",
+      message: "The cleaning request is not permitted",
+    },
+  });
+}
+
 describe("foreign trade cleaning API routes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -138,13 +153,13 @@ describe("foreign trade cleaning API routes", () => {
       const remote = request({}, "http://evil.example/api/runtime/foreign-trade/cleaning");
       const remoteJson = vi.spyOn(remote, "json");
       const remoteResponse = await handler(remote);
-      expect(remoteResponse.status).toBe(403);
+      await expectUnauthorized(remoteResponse);
       expect(remoteJson).not.toHaveBeenCalled();
 
       const local = request({});
       const localJson = vi.spyOn(local, "json");
       const localResponse = await handler(local);
-      expect(localResponse.status).toBe(403);
+      await expectUnauthorized(localResponse);
       expect(localJson).not.toHaveBeenCalled();
     },
   );
@@ -168,12 +183,40 @@ describe("foreign trade cleaning API routes", () => {
     ["wrong mode", previewBody({ rules: rules({ extraFieldMode: "archive" }) })],
     ["mapping array", previewBody({ rules: rules({ fieldMappings: [] }) })],
     ["bad mapping value", previewBody({ rules: rules({ fieldMappings: { lead_id: 7 } }) })],
+    ["missing mapping target", previewBody({ rules: rules({
+      fieldMappings: Object.fromEntries(targetFields.slice(1).map((field) => [field, null])),
+    }) })],
+    ["extra mapping target", previewBody({ rules: rules({
+      fieldMappings: { ...rules().fieldMappings, private_destination: null },
+    }) })],
     ["wrong dedupe enabled", previewBody({ rules: rules({ dedupeEnabled: 1 }) })],
     ["wrong dedupe keys", previewBody({ rules: rules({ dedupeKeys: [7] }) })],
+    ["invalid dedupe target", previewBody({ rules: rules({ dedupeKeys: ["private_destination"] }) })],
+    ["enabled empty dedupe keys", previewBody({ rules: rules({ dedupeEnabled: true, dedupeKeys: [] }) })],
+    ["duplicate dedupe keys", previewBody({ rules: rules({ dedupeKeys: ["lead_id", "lead_id"] }) })],
     ["extra rule", previewBody({ rules: rules({ destination: "/tmp/injected" }) })],
   ])("rejects preview body with %s", async (_label, body) => {
     await expectError(await previewPost(request(body)), 400, "INVALID_RULES");
     expect(serviceMocks.preview).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing mapping target", rules({
+      fieldMappings: Object.fromEntries(targetFields.slice(1).map((field) => [field, null])),
+    })],
+    ["extra mapping target", rules({
+      fieldMappings: { ...rules().fieldMappings, private_destination: null },
+    })],
+    ["invalid dedupe target", rules({ dedupeKeys: ["private_destination"] })],
+    ["enabled empty dedupe keys", rules({ dedupeEnabled: true, dedupeKeys: [] })],
+    ["duplicate dedupe keys", rules({ dedupeKeys: ["lead_id", "lead_id"] })],
+  ])("rejects execute rules with %s", async (_label, invalidRules) => {
+    await expectError(
+      await executePost(request(executeBody({ rules: invalidRules }))),
+      400,
+      "INVALID_RULES",
+    );
+    expect(serviceMocks.execute).not.toHaveBeenCalled();
   });
 
   it.each([

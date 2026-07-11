@@ -6,6 +6,7 @@ import {
   type ForeignTradeCleaningRuleSet,
 } from "@/lib/foreign-trade-cleaning";
 import type { ForeignTradeValidationRecord } from "@/lib/foreign-trade-validation-records";
+import { dataContracts } from "@/lib/foreign-trade-workflows";
 import { ForeignTradeCleaningError } from "@/lib/server/foreign-trade-cleaning-error";
 import { executeForeignTradeCleaningOutput } from "@/lib/server/foreign-trade-cleaning-output";
 import { previewForeignTradeCsvCleaning } from "@/lib/server/foreign-trade-csv-cleaner";
@@ -17,6 +18,38 @@ const WRITE_FAILED_MESSAGE = "The cleaning operation could not be completed";
 const FORMAL_STATUSES = new Set(["valid", "warning", "invalid"]);
 const SOURCE_CONTRACTS = new Set(["lead", "cleaned-lead"]);
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const RULE_KEYS = ["fieldMappings", "trimValues", "extraFieldMode", "dedupeEnabled", "dedupeKeys"];
+const TARGET_KEYS = dataContracts.find(
+  ({ id }) => id === FOREIGN_TRADE_CLEANING_TARGET_CONTRACT_ID,
+)?.fields.map(({ key }) => key) ?? [];
+const TARGET_KEY_SET = new Set(TARGET_KEYS);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]) {
+  return Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+}
+
+export function isForeignTradeCleaningRuleSetStructure(
+  value: unknown,
+): value is ForeignTradeCleaningRuleSet {
+  if (!isRecord(value) || !hasExactKeys(value, RULE_KEYS) || !isRecord(value.fieldMappings)) {
+    return false;
+  }
+  if (!hasExactKeys(value.fieldMappings, TARGET_KEYS) ||
+    !Object.values(value.fieldMappings).every((mapping) => mapping === null || typeof mapping === "string") ||
+    typeof value.trimValues !== "boolean" ||
+    (value.extraFieldMode !== "retain" && value.extraFieldMode !== "remove") ||
+    typeof value.dedupeEnabled !== "boolean" ||
+    !Array.isArray(value.dedupeKeys) ||
+    !value.dedupeKeys.every((key) => typeof key === "string" && TARGET_KEY_SET.has(key)) ||
+    new Set(value.dedupeKeys).size !== value.dedupeKeys.length) {
+    return false;
+  }
+  return !value.dedupeEnabled || value.dedupeKeys.length > 0;
+}
 
 function error(code: ConstructorParameters<typeof ForeignTradeCleaningError>[0], message: string) {
   return new ForeignTradeCleaningError(code, message);
