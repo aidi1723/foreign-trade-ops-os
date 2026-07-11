@@ -58,6 +58,10 @@ export type ApprovalRule = {
   reason: string;
 };
 
+export type ArtifactDiscovery =
+  | { kind: "flat-pattern" }
+  | { kind: "versioned-file"; baseDirectory: string; fileName: string };
+
 export type ArtifactType = {
   id: string;
   label: string;
@@ -65,6 +69,7 @@ export type ArtifactType = {
   expectedPathPattern: string;
   reuseAction: string;
   dataContractIds?: string[];
+  discovery?: ArtifactDiscovery;
 };
 
 export type DataContractField = {
@@ -378,7 +383,9 @@ export const approvalRules: ApprovalRule[] = [
 
 export const artifactTypes: ArtifactType[] = [
   { id: "raw-lead-export", label: "原始线索导出", ownerModule: "地图采集", expectedPathPattern: "exports/*.csv", reuseAction: "导入清洗流程", dataContractIds: ["lead"] },
-  { id: "cleaned-lead-table", label: "清洗后客户表", ownerModule: "客户清洗", expectedPathPattern: "artifacts/leads/*.csv", reuseAction: "进入背调或开发信活动", dataContractIds: ["cleaned-lead"] },
+  { id: "cleaned-lead-table", label: "清洗后客户表", ownerModule: "客户清洗", expectedPathPattern: "artifacts/cleaned-leads/*/cleaned-leads.csv", reuseAction: "进入背调或开发信活动", dataContractIds: ["cleaned-lead"], discovery: { kind: "versioned-file", baseDirectory: "artifacts/cleaned-leads", fileName: "cleaned-leads.csv" } },
+  { id: "cleaning-report", label: "客户表清洗报告", ownerModule: "客户清洗", expectedPathPattern: "artifacts/cleaned-leads/*/report.md", reuseAction: "复核清洗规则和数据质量", discovery: { kind: "versioned-file", baseDirectory: "artifacts/cleaned-leads", fileName: "report.md" } },
+  { id: "cleaning-manifest", label: "客户表清洗 Manifest", ownerModule: "客户清洗", expectedPathPattern: "artifacts/cleaned-leads/*/manifest.json", reuseAction: "审计来源、规则和输出指纹", discovery: { kind: "versioned-file", baseDirectory: "artifacts/cleaned-leads", fileName: "manifest.json" } },
   { id: "duplicate-report", label: "去重报告", ownerModule: "客户清洗", expectedPathPattern: "artifacts/reports/*duplicate*.md", reuseAction: "复核名单质量" },
   { id: "intelligence-report", label: "客户背调报告", ownerModule: "情报官", expectedPathPattern: "reports/*.md", reuseAction: "支持客户分级和开发信个性化" },
   { id: "customer-score-table", label: "客户分级表", ownerModule: "AgentCore OS", expectedPathPattern: "artifacts/scoring/*.json", reuseAction: "选择开发优先级" },
