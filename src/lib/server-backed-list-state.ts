@@ -447,6 +447,9 @@ export function createServerBackedListState<
       }
       if (data.item) {
         if (!applyAuthoritativeLiveItem(data.item)) {
+          if (expectedOperation?.kind === "upsert") {
+            clearPendingOperation(expectedOperation);
+          }
           writeCurrentPendingStatus();
           return false;
         }

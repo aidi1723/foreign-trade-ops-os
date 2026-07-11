@@ -245,6 +245,68 @@ describe("server-backed list state", () => {
     expect(state.getPendingSyncCount()).toBe(1);
   });
 
+  it("settles an exact queued upsert when its live response is suppressed locally", async () => {
+    const oldItem: Item = { id: "item-1", updatedAt: 1, value: "old" };
+    const newItem: Item = { id: "item-1", updatedAt: 2, value: "new" };
+    vi.setSystemTime(0);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { item: oldItem } }), {
+        status: 200,
+      }));
+    vi.stubGlobal("fetch", fetchMock);
+    const state = createState();
+    await state.syncItemToServer(oldItem);
+    state.upsertLocalItem(newItem);
+
+    vi.setSystemTime(100);
+    await state.flushPendingOps();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(state.getItems()).toEqual([newItem]);
+    expect(state.getPendingSyncCount()).toBe(0);
+    expect(getServerBackedSyncStatus("server-backed-list-state-http-failure-test")).toMatchObject({
+      pendingCount: 0,
+      nextRetryAt: null,
+      phase: "idle",
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not settle or reschedule a newer upsert after an old live response is suppressed", async () => {
+    const oldItem: Item = { id: "item-1", updatedAt: 1, value: "old" };
+    const newItem: Item = { id: "item-1", updatedAt: 2, value: "new" };
+    let resolveOldRetry!: (response: Response) => void;
+    const oldRetry = new Promise<Response>((resolve) => { resolveOldRetry = resolve; });
+    vi.setSystemTime(0);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 }))
+      .mockReturnValueOnce(oldRetry)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), { status: 503 })));
+    const state = createState();
+    await state.syncItemToServer(oldItem);
+    vi.setSystemTime(100);
+    const flushing = state.flushPendingOps();
+    await Promise.resolve();
+    state.upsertLocalItem(newItem);
+    await state.syncItemToServer(newItem);
+    const newerNextRetryAt = getServerBackedSyncStatus(
+      "server-backed-list-state-http-failure-test",
+    )?.nextRetryAt;
+
+    resolveOldRetry(new Response(JSON.stringify({ data: { item: oldItem } }), { status: 200 }));
+    await flushing;
+
+    expect(state.getItems()).toEqual([newItem]);
+    expect(state.getPendingSyncCount()).toBe(1);
+    expect(getServerBackedSyncStatus("server-backed-list-state-http-failure-test")).toMatchObject({
+      pendingCount: 1,
+      nextRetryAt: newerNextRetryAt,
+      phase: "retrying",
+    });
+  });
+
   it("rejects an authoritative live item suppressed by a same-version delete", async () => {
     const item: Item = { id: "item-1", updatedAt: 1, value: "old" };
     let resolveAuthoritativeUpsert!: (response: Response) => void;
