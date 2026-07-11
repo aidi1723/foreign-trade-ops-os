@@ -42,23 +42,32 @@ const targetContract = (() => {
   return contract;
 })();
 
-const ERROR_CODES = new Set<ForeignTradeCleaningErrorCode>([
-  "INPUT_CHANGED", "INVALID_RULES", "UNSUPPORTED_ENCODING", "FILE_TOO_LARGE",
-  "ROW_LIMIT_EXCEEDED", "UNSAFE_PATH", "WRITE_FAILED", "OUTPUT_VALIDATION_FAILED",
-]);
+const CLIENT_ERROR_MESSAGES: Record<ForeignTradeCleaningErrorCode, string> = {
+  INPUT_CHANGED: "源文件已变化，请重新预览",
+  INVALID_RULES: "清洗规则无效，请检查字段映射和去重设置",
+  UNSUPPORTED_ENCODING: "文件编码不受支持，请转换为 UTF-8 后重试",
+  FILE_TOO_LARGE: "源文件过大，无法执行清洗",
+  ROW_LIMIT_EXCEEDED: "源文件行数超过清洗上限",
+  UNSAFE_PATH: "文件路径不在允许范围内",
+  WRITE_FAILED: "生成新文件失败，请重试",
+  OUTPUT_VALIDATION_FAILED: "生成结果未通过字段校验，请检查规则后重试",
+};
+
+function clientError(code: ForeignTradeCleaningErrorCode) {
+  return { code, message: CLIENT_ERROR_MESSAGES[code] };
+}
 
 function safeApiError(payload: unknown): { code: ForeignTradeCleaningErrorCode; message: string } {
   if (payload && typeof payload === "object" && !Array.isArray(payload)) {
     const error = (payload as { error?: unknown }).error;
     if (error && typeof error === "object" && !Array.isArray(error)) {
       const code = (error as { code?: unknown }).code;
-      const message = (error as { message?: unknown }).message;
-      if (typeof code === "string" && ERROR_CODES.has(code as ForeignTradeCleaningErrorCode) && typeof message === "string") {
-        return { code: code as ForeignTradeCleaningErrorCode, message };
+      if (typeof code === "string" && Object.hasOwn(CLIENT_ERROR_MESSAGES, code)) {
+        return clientError(code as ForeignTradeCleaningErrorCode);
       }
     }
   }
-  return { code: "WRITE_FAILED", message: "操作失败，请重试" };
+  return clientError("WRITE_FAILED");
 }
 
 const buttonClass = "inline-flex h-9 items-center justify-center gap-2 rounded-md border px-3 text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60 disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-zinc-500";
@@ -82,6 +91,12 @@ export function ForeignTradeCleaningWorkspace({
   const controllerRef = useRef<AbortController | null>(null);
   const writingNotifiedRef = useRef(false);
   const onWritingChangeRef = useRef(onWritingChange);
+  const writingStatusRef = useRef<HTMLDivElement>(null);
+  const successHeadingRef = useRef<HTMLHeadingElement>(null);
+  const [clipboardFeedback, setClipboardFeedback] = useState<{
+    tone: "success" | "error";
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     onWritingChangeRef.current = onWritingChange;
@@ -124,6 +139,24 @@ export function ForeignTradeCleaningWorkspace({
   );
   const writing = state.phase === "writing";
 
+  useEffect(() => {
+    if (state.phase === "writing") writingStatusRef.current?.focus();
+    if (state.phase === "success") successHeadingRef.current?.focus();
+  }, [state.phase]);
+
+  const copyPath = useCallback(async (text: string, label: string) => {
+    try {
+      const clipboard = navigator.clipboard;
+      if (!clipboard || typeof clipboard.writeText !== "function") throw new Error("clipboard unavailable");
+      await clipboard.writeText(text);
+      if (mountedRef.current) setClipboardFeedback({ tone: "success", message: `已复制${label}` });
+    } catch {
+      if (mountedRef.current) {
+        setClipboardFeedback({ tone: "error", message: "复制失败，请手动复制路径" });
+      }
+    }
+  }, []);
+
   const editRules = (update: (current: ForeignTradeCleaningRuleSet) => ForeignTradeCleaningRuleSet) => {
     if (writing) return;
     requestSequenceRef.current += 1;
@@ -165,7 +198,7 @@ export function ForeignTradeCleaningWorkspace({
       }
     } catch (error) {
       if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
-      setState({ phase: "error", rules: requestRules, code: "WRITE_FAILED", message: "操作失败，请重试" });
+      setState({ phase: "error", rules: requestRules, ...clientError("WRITE_FAILED") });
     }
   };
 
@@ -210,7 +243,7 @@ export function ForeignTradeCleaningWorkspace({
       }
     } catch {
       if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
-      setState({ phase: "error", rules: executionRules, preview: executionPreview, code: "WRITE_FAILED", message: "操作失败，请重试" });
+      setState({ phase: "error", rules: executionRules, preview: executionPreview, ...clientError("WRITE_FAILED") });
       stopWritingNotification();
     }
   };
@@ -227,7 +260,7 @@ export function ForeignTradeCleaningWorkspace({
     return (
       <section aria-labelledby="cleaning-success-heading" className="w-full rounded-lg border border-emerald-400/20 bg-white/[0.04] p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 id="cleaning-success-heading" className="text-lg font-semibold text-white">清洗文件已生成</h2>
+          <h2 ref={successHeadingRef} id="cleaning-success-heading" tabIndex={-1} className="text-lg font-semibold text-white outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60">清洗文件已生成</h2>
           <ForeignTradeStatusBadge tone={tone}>{statusLabel}</ForeignTradeStatusBadge>
         </div>
         <p className="mt-3 text-sm text-zinc-300">{result.inputRowCount} → {result.outputRowCount} 行</p>
@@ -235,16 +268,19 @@ export function ForeignTradeCleaningWorkspace({
           {paths.map(([label, path]) => (
             <div key={label} className="grid min-w-0 grid-cols-[minmax(0,1fr)_36px] items-start gap-2 text-sm">
               <p className="min-w-0"><span className="text-zinc-500">{label}：</span><span className="break-all font-mono text-cyan-100">{path}</span></p>
-              <button type="button" title={`复制${label}路径`} aria-label={`复制${label}路径`} onClick={() => void navigator.clipboard.writeText(path)} className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60"><Clipboard className="h-4 w-4" /></button>
+              <button type="button" title={`复制${label}路径`} aria-label={`复制${label}路径`} onClick={() => void copyPath(path, `${label}路径`)} className="inline-flex h-9 w-9 items-center justify-center rounded-md border border-white/10 bg-white/5 text-zinc-200 hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60"><Clipboard className="h-4 w-4" /></button>
             </div>
           ))}
         </div>
         <p className="mt-3 break-all text-xs text-zinc-400">源指纹：{result.sourceFingerprint}</p>
         <p className="mt-1 break-all text-xs text-zinc-400">输出指纹：{result.outputFingerprint}</p>
         <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" title="复制输出目录" aria-label="复制输出目录" onClick={() => void navigator.clipboard.writeText(result.outputDirectory)} className={`${buttonClass} border-white/15 bg-white/5 text-zinc-200`}><Clipboard className="h-4 w-4" />复制输出目录</button>
+          <button type="button" title="复制输出目录" aria-label="复制输出目录" onClick={() => void copyPath(result.outputDirectory, "输出目录")} className={`${buttonClass} border-white/15 bg-white/5 text-zinc-200`}><Clipboard className="h-4 w-4" />复制输出目录</button>
           <button type="button" onClick={onViewArtifacts} className={`${buttonClass} border-cyan-300/30 bg-cyan-300/10 text-cyan-100`}><FolderOpen className="h-4 w-4" />查看产物</button>
           <button type="button" onClick={onClose} className={`${buttonClass} border-white/15 bg-white/5 text-zinc-200`}>返回校验历史</button>
+        </div>
+        <div aria-live="polite" aria-atomic="true" className="mt-3 min-h-5 text-sm">
+          {clipboardFeedback ? <p role="status" className={clipboardFeedback.tone === "success" ? "text-emerald-200" : "text-rose-200"}>{clipboardFeedback.message}</p> : null}
         </div>
       </section>
     );
@@ -301,7 +337,7 @@ export function ForeignTradeCleaningWorkspace({
         <section aria-labelledby="cleaning-preview-heading" className="min-w-0 border-t border-white/10 pt-3">
           <h3 id="cleaning-preview-heading" className="text-sm font-semibold text-white">预览与执行</h3>
           {previewStatus ? (
-            <div role={state.phase === "error" ? "alert" : "status"} className="mt-3">
+            <div ref={state.phase === "writing" ? writingStatusRef : undefined} role={state.phase === "error" ? "alert" : "status"} aria-live={state.phase === "writing" ? "polite" : undefined} tabIndex={state.phase === "writing" ? -1 : undefined} className="mt-3 outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/60">
               <ForeignTradeStatusBadge tone={previewStatus.tone}>{previewStatus.label}</ForeignTradeStatusBadge>
               {state.phase === "error" ? <div className="mt-3 rounded-md border border-rose-400/25 bg-rose-400/10 p-3 text-sm text-rose-100"><div className="font-mono">{state.code}</div><p className="mt-1">{state.message}</p><p className="mt-1 text-rose-200/80">请检查源文件和规则后重试。</p></div> : null}
             </div>

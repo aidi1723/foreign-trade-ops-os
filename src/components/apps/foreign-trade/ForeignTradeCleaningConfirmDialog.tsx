@@ -25,9 +25,25 @@ export function ForeignTradeCleaningConfirmDialog({
 }: ForeignTradeCleaningConfirmDialogProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    if (open) headingRef.current?.focus();
+    if (!open) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null;
+    headingRef.current?.focus();
+    return () => {
+      const previous = previousFocusRef.current;
+      previousFocusRef.current = null;
+      if (
+        previous?.isConnected &&
+        !previous.matches(":disabled") &&
+        (previous.tabIndex >= 0 || previous.isContentEditable)
+      ) {
+        previous.focus();
+      }
+    };
   }, [open]);
 
   if (!open) return null;

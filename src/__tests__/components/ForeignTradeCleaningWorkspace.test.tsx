@@ -195,6 +195,21 @@ describe("ForeignTradeCleaningWorkspace", () => {
     expect(screen.queryByText("SECRET-CELL")).not.toBeInTheDocument();
   });
 
+  it("uses fixed client copy for typed preview errors and redacts the server message", async () => {
+    const sensitive = "SECRET-CELL customer@example.com /private/path";
+    vi.mocked(fetch).mockImplementationOnce(() => response({
+      ok: false,
+      error: { code: "INVALID_RULES", message: sensitive },
+    }, false) as never);
+    render(<ForeignTradeCleaningWorkspace {...props()} />);
+    fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
+    expect(await screen.findByText("INVALID_RULES")).toBeInTheDocument();
+    expect(screen.getByText("清洗规则无效，请检查字段映射和去重设置")).toBeInTheDocument();
+    expect(screen.queryByText(sensitive)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("customer@example.com");
+    expect(document.body).not.toHaveTextContent("/private/path");
+  });
+
   it("ignores a stale preview after rules change and a newer preview succeeds", async () => {
     const first = deferred<any>();
     const second = deferred<any>();
@@ -229,10 +244,18 @@ describe("ForeignTradeCleaningWorkspace", () => {
     render(<ForeignTradeCleaningWorkspace {...p} />);
     fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
     await screen.findByText("输入 4 行，输出 3 行");
-    fireEvent.click(screen.getByRole("button", { name: "生成新文件" }));
+    const generateTrigger = screen.getByRole("button", { name: "生成新文件" });
+    generateTrigger.focus();
+    fireEvent.click(generateTrigger);
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    expect(generateTrigger).toHaveFocus();
     expect(fetch).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "生成新文件" }));
+    generateTrigger.focus();
+    fireEvent.click(generateTrigger);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(generateTrigger).toHaveFocus();
+    generateTrigger.focus();
+    fireEvent.click(generateTrigger);
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "生成新文件" }));
     expect(fetch).toHaveBeenLastCalledWith("/api/runtime/foreign-trade/cleaning/execute", expect.objectContaining({
       method: "POST",
@@ -247,11 +270,13 @@ describe("ForeignTradeCleaningWorkspace", () => {
     }));
     expect(p.onWritingChange).toHaveBeenLastCalledWith(true);
     expect(screen.getByRole("status")).toHaveTextContent("正在生成文件");
+    expect(screen.getByRole("status")).toHaveFocus();
     expect(screen.getByText("正在生成文件")).toHaveClass("border-cyan-400/25");
     expect(screen.getByRole("button", { name: "关闭清洗工作区" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "保存为清洗计划" })).toBeDisabled();
     await act(async () => write.resolve(await response({ ok: true, result: result() })));
     expect(await screen.findByText(result().csvFilePath)).toHaveClass("break-all");
+    expect(screen.getByRole("heading", { name: "清洗文件已生成" })).toHaveFocus();
     expect(screen.getByText(result().reportFilePath)).toHaveClass("break-all");
     expect(screen.getByText(result().manifestFilePath)).toHaveClass("break-all");
     expect(screen.getByText("4 → 3 行")).toBeInTheDocument();
@@ -264,6 +289,60 @@ describe("ForeignTradeCleaningWorkspace", () => {
     expect(p.onViewArtifacts).toHaveBeenCalledTimes(1);
     expect(p.onClose).toHaveBeenCalledTimes(1);
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(result().outputDirectory);
+    expect(await screen.findByText("已复制输出目录")).toBeInTheDocument();
+  });
+
+  it("uses fixed client copy for typed execute errors and redacts the server message", async () => {
+    const sensitive = "SECRET-CELL customer@example.com /private/path";
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => response({ ok: true, preview: preview() }) as never)
+      .mockImplementationOnce(() => response({
+        ok: false,
+        error: { code: "WRITE_FAILED", message: sensitive },
+      }, false) as never);
+    render(<ForeignTradeCleaningWorkspace {...props()} />);
+    fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
+    await screen.findByText("输入 4 行，输出 3 行");
+    fireEvent.click(screen.getByRole("button", { name: "生成新文件" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "生成新文件" }));
+    expect(await screen.findByText("WRITE_FAILED")).toBeInTheDocument();
+    expect(screen.getByText("生成新文件失败，请重试")).toBeInTheDocument();
+    expect(screen.queryByText(sensitive)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("customer@example.com");
+    expect(document.body).not.toHaveTextContent("/private/path");
+  });
+
+  it("reports rejected and unavailable clipboard writes without unhandled failures", async () => {
+    const rejectedWrite = vi.fn().mockRejectedValue(new Error("denied"));
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: rejectedWrite },
+      configurable: true,
+    });
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => response({ ok: true, preview: preview() }) as never)
+      .mockImplementationOnce(() => response({ ok: true, result: result() }) as never);
+    render(<ForeignTradeCleaningWorkspace {...props()} />);
+    fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
+    await screen.findByText("输入 4 行，输出 3 行");
+    fireEvent.click(screen.getByRole("button", { name: "生成新文件" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "生成新文件" }));
+    await screen.findByText(result().csvFilePath);
+    fireEvent.click(screen.getByRole("button", { name: "复制报告路径" }));
+    expect(await screen.findByText("复制失败，请手动复制路径")).toHaveClass("text-rose-200");
+    expect(rejectedWrite).toHaveBeenCalledWith(result().reportFilePath);
+
+    const throwingWrite = vi.fn(() => { throw new Error("blocked"); });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: throwingWrite },
+      configurable: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "复制清单路径" }));
+    expect(throwingWrite).toHaveBeenCalledWith(result().manifestFilePath);
+    expect(screen.getByText("复制失败，请手动复制路径")).toBeInTheDocument();
+
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    fireEvent.click(screen.getByRole("button", { name: "复制CSV 文件路径" }));
+    expect(await screen.findByText("复制失败，请手动复制路径")).toBeInTheDocument();
   });
 
   it("retains rules for INPUT_CHANGED, supports re-preview, and hides private errors", async () => {
