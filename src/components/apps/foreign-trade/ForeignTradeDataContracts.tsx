@@ -316,6 +316,7 @@ function ValidationHistory({
         <div className="flex min-w-0 items-baseline gap-3">
           <h3
             id="foreign-trade-validation-history-heading"
+            tabIndex={-1}
             className="text-base font-semibold text-white"
           >
             校验历史

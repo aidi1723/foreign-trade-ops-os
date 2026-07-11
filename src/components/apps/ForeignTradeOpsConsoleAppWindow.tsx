@@ -361,7 +361,12 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     const label = `配置清洗：${recordId}`;
     const fallback = Array.from(document.querySelectorAll<HTMLButtonElement>("button[aria-label]"))
       .find((button) => button.getAttribute("aria-label") === label);
-    fallback?.focus();
+    if (fallback?.isConnected) {
+      fallback.focus();
+      return;
+    }
+    const historyHeading = document.getElementById("foreign-trade-validation-history-heading");
+    if (historyHeading?.isConnected) historyHeading.focus();
   }, [cleaningRecordId]);
 
   useEffect(() => {

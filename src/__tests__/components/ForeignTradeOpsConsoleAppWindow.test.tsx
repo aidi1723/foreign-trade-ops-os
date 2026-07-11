@@ -775,8 +775,11 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(screen.getByRole("button", { name: "配置清洗：other-record" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "删除校验记录：writing-record" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "清空全部校验记录" })).toBeDisabled();
+    const focusKeeper = screen.getByLabelText("状态筛选");
+    focusKeeper.focus();
     act(() => staleClose?.());
     expect(screen.getByTestId("cleaning-workspace")).toBeInTheDocument();
+    expect(focusKeeper).toHaveFocus();
     expect(validationRecordMocks.removeForeignTradeValidationRecord).not.toHaveBeenCalled();
     expect(validationRecordMocks.clearForeignTradeValidationRecords).not.toHaveBeenCalled();
     expect(confirm).not.toHaveBeenCalled();
@@ -785,6 +788,65 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(screen.getByRole("button", { name: "配置清洗：other-record" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "关闭清洗工作区" }));
     await waitFor(() => expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument());
+  });
+
+  it("focuses validation history after deleting the selected cleaning record", async () => {
+    let syncHistory: (() => void) | undefined;
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "delete-focus-record", missingRequiredFields: ["country"] }),
+    ];
+    validationRecordMocks.subscribeForeignTradeValidationRecords.mockImplementation(
+      (listener: () => void) => {
+        syncHistory = listener;
+        return validationRecordMocks.unsubscribeForeignTradeValidationRecords;
+      },
+    );
+    validationRecordMocks.removeForeignTradeValidationRecord.mockImplementation((recordId: string) => {
+      validationRecordMocks.records = validationRecordMocks.records.filter(
+        (record) => record.id !== recordId,
+      );
+      syncHistory?.();
+    });
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：delete-focus-record" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除校验记录：delete-focus-record" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "校验历史" })).toHaveFocus();
+    });
+    expect(screen.queryByRole("button", { name: "配置清洗：delete-focus-record" })).not.toBeInTheDocument();
+  });
+
+  it("focuses validation history after clearing all records from an open cleaning workspace", async () => {
+    let syncHistory: (() => void) | undefined;
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "clear-focus-record", extraHeaders: ["legacy_owner"] }),
+    ];
+    validationRecordMocks.subscribeForeignTradeValidationRecords.mockImplementation(
+      (listener: () => void) => {
+        syncHistory = listener;
+        return validationRecordMocks.unsubscribeForeignTradeValidationRecords;
+      },
+    );
+    validationRecordMocks.clearForeignTradeValidationRecords.mockImplementation(() => {
+      validationRecordMocks.records = [];
+      syncHistory?.();
+    });
+    vi.stubGlobal("confirm", vi.fn(() => true));
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：clear-focus-record" }));
+    fireEvent.click(screen.getByRole("button", { name: "清空全部校验记录" }));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "校验历史" })).toHaveFocus();
+    });
+    expect(screen.getByText("还没有字段校验记录")).toBeInTheDocument();
   });
 
   it("closes an unlocked selected workspace on remove or clear without deleting artifacts", async () => {
