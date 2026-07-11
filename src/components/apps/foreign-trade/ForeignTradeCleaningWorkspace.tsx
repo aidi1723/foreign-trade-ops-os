@@ -23,7 +23,7 @@ export type ForeignTradeCleaningWorkspaceProps = {
   record: ForeignTradeValidationRecord;
   onClose: () => void;
   onSavePlan: (validation: DataContractValidationResult) => void;
-  onCreated: (result: ForeignTradeCleaningExecutionResult) => void;
+  onCreated: (result: ForeignTradeCleaningExecutionResult) => void | Promise<void>;
   onWritingChange: (writing: boolean) => void;
   onViewArtifacts: () => void;
 };
@@ -89,6 +89,7 @@ export function ForeignTradeCleaningWorkspace({
   const mountedRef = useRef(true);
   const requestSequenceRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
+  const lastSuccessfulPreviewRef = useRef<ForeignTradeCleaningPreview | null>(null);
   const writingNotifiedRef = useRef(false);
   const onWritingChangeRef = useRef(onWritingChange);
   const writingStatusRef = useRef<HTMLDivElement>(null);
@@ -123,6 +124,7 @@ export function ForeignTradeCleaningWorkspace({
     if (incomingRecord.id === activeRecord.id || state.phase === "writing") return;
     requestSequenceRef.current += 1;
     controllerRef.current?.abort();
+    lastSuccessfulPreviewRef.current = null;
     setActiveRecord(incomingRecord);
     setState({
       phase: "editing",
@@ -161,6 +163,7 @@ export function ForeignTradeCleaningWorkspace({
     if (writing) return;
     requestSequenceRef.current += 1;
     controllerRef.current?.abort();
+    lastSuccessfulPreviewRef.current = null;
     setState((current) => current.phase === "success" || current.phase === "writing"
       ? current
       : { phase: "editing", rules: update(current.rules) });
@@ -191,14 +194,16 @@ export function ForeignTradeCleaningWorkspace({
       const payload: unknown = await response.json();
       if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (response.ok && payload && typeof payload === "object" && (payload as { ok?: unknown }).ok === true && isForeignTradeCleaningPreview((payload as { preview?: unknown }).preview)) {
-        setState({ phase: "ready", rules: requestRules, preview: (payload as { preview: ForeignTradeCleaningPreview }).preview });
+        const preview = (payload as { preview: ForeignTradeCleaningPreview }).preview;
+        lastSuccessfulPreviewRef.current = preview;
+        setState({ phase: "ready", rules: requestRules, preview });
       } else {
         const error = safeApiError(payload);
-        setState({ phase: "error", rules: requestRules, code: error.code, message: error.message });
+        setState({ phase: "error", rules: requestRules, preview: lastSuccessfulPreviewRef.current ?? undefined, code: error.code, message: error.message });
       }
     } catch (error) {
       if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
-      setState({ phase: "error", rules: requestRules, ...clientError("WRITE_FAILED") });
+      setState({ phase: "error", rules: requestRules, preview: lastSuccessfulPreviewRef.current ?? undefined, ...clientError("WRITE_FAILED") });
     }
   };
 
@@ -233,9 +238,10 @@ export function ForeignTradeCleaningWorkspace({
       if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
       if (response.ok && payload && typeof payload === "object" && (payload as { ok?: unknown }).ok === true && isForeignTradeCleaningExecutionResult((payload as { result?: unknown }).result)) {
         const executionResult = (payload as { result: ForeignTradeCleaningExecutionResult }).result;
+        await onCreated(executionResult);
+        if (!mountedRef.current || controller.signal.aborted || requestSequence !== requestSequenceRef.current) return;
         setState({ phase: "success", result: executionResult });
         stopWritingNotification();
-        onCreated(executionResult);
       } else {
         const error = safeApiError(payload);
         setState({ phase: "error", rules: executionRules, preview: executionPreview, code: error.code, message: error.message });
@@ -287,7 +293,13 @@ export function ForeignTradeCleaningWorkspace({
   }
 
   const rules = state.rules;
-  const currentPreview = state.phase === "ready" || state.phase === "writing" ? state.preview : state.phase === "error" ? state.preview : undefined;
+  const currentPreview = state.phase === "ready" || state.phase === "writing"
+    ? state.preview
+    : state.phase === "error"
+      ? state.preview
+      : state.phase === "previewing"
+        ? lastSuccessfulPreviewRef.current ?? undefined
+        : undefined;
   const previewStatus = state.phase === "editing" ? null : state.phase === "previewing"
     ? { label: "预览中", tone: "info" as const }
     : state.phase === "ready"

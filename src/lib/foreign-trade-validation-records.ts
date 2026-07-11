@@ -345,11 +345,15 @@ export function getForeignTradeValidationRecords() {
   return validationRecordState.getItems();
 }
 
-export function recordForeignTradeValidationResult(input: {
+type RecordForeignTradeValidationResultInput = {
   result: DataContractValidationResult;
   source: ForeignTradeValidationRecordSource;
   artifactId?: string;
-}) {
+};
+
+function buildForeignTradeValidationRecord(
+  input: RecordForeignTradeValidationResultInput,
+) {
   if (
     !isDataContractValidationResult(input.result) ||
     (input.source !== "artifact" && input.source !== "data-contract") ||
@@ -369,10 +373,34 @@ export function recordForeignTradeValidationResult(input: {
   if (!isForeignTradeValidationRecord(record)) {
     throw new TypeError("Invalid foreign trade validation record");
   }
+  return record;
+}
+
+export function recordForeignTradeValidationResult(
+  input: RecordForeignTradeValidationResultInput,
+) {
+  const record = buildForeignTradeValidationRecord(input);
   validationRecordState.saveLocal([record, ...loadValidRecords()]);
   validationRecordState.emit();
   void validationRecordState.syncItemToServer(record);
   return record.id;
+}
+
+export async function recordForeignTradeValidationResultAuthoritatively(
+  input: RecordForeignTradeValidationResultInput,
+) {
+  const record = buildForeignTradeValidationRecord(input);
+  const persisted = await validationRecordState.syncItemToServer(record);
+  if (!persisted) {
+    throw new Error("Foreign trade validation record persistence failed");
+  }
+  const authoritativeRecord = validationRecordState
+    .getItems()
+    .find((candidate) => candidate.id === record.id);
+  if (!authoritativeRecord) {
+    throw new Error("Foreign trade validation record was not accepted");
+  }
+  return authoritativeRecord;
 }
 
 export function removeForeignTradeValidationRecord(recordId: string) {

@@ -33,7 +33,7 @@ import {
   clearForeignTradeValidationRecords,
   getForeignTradeValidationRecords,
   hydrateForeignTradeValidationRecords,
-  recordForeignTradeValidationResult,
+  recordForeignTradeValidationResultAuthoritatively,
   removeForeignTradeValidationRecord,
   subscribeForeignTradeValidationRecords,
   type ForeignTradeValidationRecord,
@@ -579,12 +579,18 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     if (cleaningRecordIdRef.current) closeCleaning();
   };
 
-  const handleCleaningOutputCreated = (result: ForeignTradeCleaningExecutionResult) => {
-    recordForeignTradeValidationResult({
-      result: result.validation,
-      source: "artifact",
-      artifactId: "cleaned-lead-table",
-    });
+  const handleCleaningOutputCreated = async (result: ForeignTradeCleaningExecutionResult) => {
+    try {
+      await recordForeignTradeValidationResultAuthoritatively({
+        result: result.validation,
+        source: "artifact",
+        artifactId: "cleaned-lead-table",
+      });
+    } catch {
+      showToast("清洗产物已生成，但校验记录同步失败", "error");
+      refreshArtifactHealth();
+      return;
+    }
     refreshArtifactHealth();
     showToast("已生成清洗产物", "ok");
   };
@@ -1472,7 +1478,7 @@ function Artifacts({
           [filePath]: result,
         }));
       }
-      recordForeignTradeValidationResult({
+      await recordForeignTradeValidationResultAuthoritatively({
         result,
         source: "artifact",
         artifactId,

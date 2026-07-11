@@ -9,7 +9,10 @@ import type {
   ForeignTradeCleaningExecutionResult,
   ForeignTradeCleaningPreview,
 } from "@/lib/foreign-trade-cleaning";
-import type { ForeignTradeValidationRecord } from "@/lib/foreign-trade-validation-records";
+import {
+  getForeignTradeValidationRecords,
+  type ForeignTradeValidationRecord,
+} from "@/lib/foreign-trade-validation-records";
 
 function record(overrides: Partial<ForeignTradeValidationRecord> = {}): ForeignTradeValidationRecord {
   return {
@@ -178,6 +181,31 @@ describe("ForeignTradeCleaningWorkspace", () => {
     expect(screen.getByRole("button", { name: "生成新文件" })).toBeEnabled();
     fireEvent.click(screen.getByRole("radio", { name: "移除额外字段" }));
     expect(screen.queryByText("输入 4 行，输出 3 行")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "生成新文件" })).not.toBeInTheDocument();
+  });
+
+  it("retains the last ready preview during a failed refresh without allowing execution", async () => {
+    const refresh = deferred<Awaited<ReturnType<typeof response>>>();
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => response({ ok: true, preview: preview() }) as never)
+      .mockReturnValueOnce(refresh.promise as never);
+    render(<ForeignTradeCleaningWorkspace {...props()} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
+    await screen.findByText("输入 4 行，输出 3 行");
+
+    fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
+    expect(screen.getByRole("status")).toHaveTextContent("预览中");
+    expect(screen.getByText("输入 4 行，输出 3 行")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "生成新文件" })).not.toBeInTheDocument();
+
+    await act(async () => refresh.resolve(await response({
+      ok: false,
+      error: { code: "WRITE_FAILED", message: "private server detail" },
+    }, false)));
+
+    expect(await screen.findByText("WRITE_FAILED")).toBeInTheDocument();
+    expect(screen.getByText("输入 4 行，输出 3 行")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "生成新文件" })).not.toBeInTheDocument();
   });
 
@@ -413,6 +441,8 @@ describe("ForeignTradeCleaningConfirmDialog", () => {
 });
 
 describe("ForeignTradeDataContracts cleaning action", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   const historyProps = (validationRecords: ForeignTradeValidationRecord[]) => ({
     validationRecords,
     onCopyText: vi.fn(),
@@ -447,6 +477,74 @@ describe("ForeignTradeDataContracts cleaning action", () => {
     });
     expect(p.onConfigureCleaning).toHaveBeenCalledTimes(6);
     expect(p.onCreateCleaningPlanTask).not.toHaveBeenCalled();
+  });
+
+  it("exposes configuration only after authoritative persistence and previews immediately", async () => {
+    window.localStorage.clear();
+    const upsert = deferred<Awaited<ReturnType<typeof response>>>();
+    const {
+      id: _id,
+      source: _source,
+      artifactId: _artifactId,
+      createdAt: _createdAt,
+      updatedAt: _updatedAt,
+      ...validationResult
+    } = record();
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/data-contracts/validate")) {
+        return response({ ok: true, result: validationResult }) as never;
+      }
+      if (url.includes("/state/foreign-trade-validation-records") && init?.method === "POST") {
+        return upsert.promise as never;
+      }
+      if (url.includes("/cleaning/preview")) {
+        return response({ ok: true, preview: preview() }) as never;
+      }
+      return response({ ok: true, data: { validationRecords: [], tombstones: [] } }) as never;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const p = historyProps([]);
+    const view = render(<ForeignTradeDataContracts {...p} />);
+    const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
+    expect(leadContract).not.toBeNull();
+    const leadActions = within(leadContract as HTMLElement);
+    fireEvent.change(leadActions.getByLabelText("Lead 客户线索 CSV 路径"), {
+      target: { value: validationResult.filePath },
+    });
+    fireEvent.click(leadActions.getByRole("button", { name: "检查 CSV 表头" }));
+
+    await waitFor(() => expect(leadActions.getByRole("button", { name: "检查中" })).toBeDisabled());
+    expect(screen.queryByRole("button", { name: /配置清洗：/ })).not.toBeInTheDocument();
+    expect(leadActions.queryByText(validationResult.message)).not.toBeInTheDocument();
+
+    const upsertCall = fetchMock.mock.calls.find(
+      ([input, init]) => String(input).includes("/state/foreign-trade-validation-records") && init?.method === "POST",
+    );
+    const body = JSON.parse(String(upsertCall?.[1]?.body)) as {
+      validationRecord: ForeignTradeValidationRecord;
+    };
+    await act(async () => upsert.resolve(await response({
+      ok: true,
+      data: { validationRecord: body.validationRecord, tombstone: null },
+    })));
+    await leadActions.findByText(validationResult.message);
+
+    const [persistedRecord] = getForeignTradeValidationRecords();
+    expect(persistedRecord).toEqual(body.validationRecord);
+    view.rerender(<ForeignTradeDataContracts {...p} validationRecords={[persistedRecord]} />);
+    fireEvent.click(screen.getByRole("button", { name: `配置清洗：${persistedRecord.id}` }));
+    expect(p.onConfigureCleaning).toHaveBeenCalledWith(persistedRecord);
+
+    view.rerender(
+      <ForeignTradeDataContracts
+        {...p}
+        validationRecords={[persistedRecord]}
+        cleaningRecord={persistedRecord}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "预览清洗结果" }));
+    expect(await screen.findByText("输入 4 行，输出 3 行")).toBeInTheDocument();
   });
 
   it("shows no cleaning action for anomaly-free formal cleaning contracts", () => {

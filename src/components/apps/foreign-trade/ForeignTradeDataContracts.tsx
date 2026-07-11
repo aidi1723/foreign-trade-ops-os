@@ -11,7 +11,7 @@ import {
   type DataContractValidationStatus,
 } from "@/lib/foreign-trade-data-contract-validation";
 import {
-  recordForeignTradeValidationResult,
+  recordForeignTradeValidationResultAuthoritatively,
   type ForeignTradeValidationRecord,
 } from "@/lib/foreign-trade-validation-records";
 import {
@@ -85,13 +85,16 @@ function DataContractCards({
         throw new Error("invalid validation response");
       }
       const result = payload.result;
+      await recordForeignTradeValidationResultAuthoritatively({
+        result,
+        source: "data-contract",
+      });
       if (isLatestRequest()) {
         setValidationByContractId((current) => ({
           ...current,
           [contract.id]: result,
         }));
       }
-      recordForeignTradeValidationResult({ result, source: "data-contract" });
     } catch {
       if (isLatestRequest()) {
         setValidationErrorByContractId((current) => ({

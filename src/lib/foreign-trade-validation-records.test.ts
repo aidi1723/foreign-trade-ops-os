@@ -6,6 +6,7 @@ import {
   hydrateForeignTradeValidationRecords,
   isForeignTradeValidationRecord,
   recordForeignTradeValidationResult,
+  recordForeignTradeValidationResultAuthoritatively,
   removeForeignTradeValidationRecord,
   type ForeignTradeValidationRecord,
 } from "@/lib/foreign-trade-validation-records";
@@ -162,6 +163,42 @@ describe("foreign trade validation records", () => {
     expect(records).toHaveLength(2);
     expect(records.map((record) => record.checkedAt)).toEqual([20, 10]);
     expect(new Set(records.map((record) => record.id)).size).toBe(2);
+  });
+
+  it("does not expose an authoritative record until the server upsert succeeds", async () => {
+    const upsertResponse = deferred<Response>();
+    vi.mocked(fetch).mockImplementationOnce(() => upsertResponse.promise);
+
+    const recording = recordForeignTradeValidationResultAuthoritatively({
+      result: result(10),
+      source: "data-contract",
+    });
+
+    expect(getForeignTradeValidationRecords()).toEqual([]);
+    const body = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body)) as {
+      validationRecord: ForeignTradeValidationRecord;
+    };
+    upsertResponse.resolve(jsonResponse({
+      ok: true,
+      data: { validationRecord: body.validationRecord, tombstone: null },
+    }));
+
+    await expect(recording).resolves.toEqual(body.validationRecord);
+    expect(getForeignTradeValidationRecords()).toEqual([body.validationRecord]);
+  });
+
+  it("rejects an unsuccessful authoritative upsert without exposing the record", async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ ok: false }), {
+      status: 503,
+      headers: { "Content-Type": "application/json" },
+    }));
+
+    await expect(recordForeignTradeValidationResultAuthoritatively({
+      result: result(10),
+      source: "data-contract",
+    })).rejects.toThrow("persistence failed");
+
+    expect(getForeignTradeValidationRecords()).toEqual([]);
   });
 
   it("validates complete records and rejects malformed runtime fields", () => {

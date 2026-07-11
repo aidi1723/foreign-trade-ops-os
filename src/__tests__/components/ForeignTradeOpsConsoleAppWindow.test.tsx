@@ -101,6 +101,8 @@ vi.mock("@/lib/foreign-trade-validation-records", () => ({
     validationRecordMocks.subscribeForeignTradeValidationRecords,
   recordForeignTradeValidationResult:
     validationRecordMocks.recordForeignTradeValidationResult,
+  recordForeignTradeValidationResultAuthoritatively:
+    validationRecordMocks.recordForeignTradeValidationResult,
   removeForeignTradeValidationRecord:
     validationRecordMocks.removeForeignTradeValidationRecord,
   clearForeignTradeValidationRecords:
