@@ -66,11 +66,6 @@ type RowProcessorCallbacks = {
   onRow?: (row: string[]) => Promise<void> | void;
 };
 
-type DedupeTrieNode = {
-  children: Map<string, DedupeTrieNode>;
-  terminal: boolean;
-};
-
 function typedError(code: ConstructorParameters<typeof ForeignTradeCleaningError>[0], message: string) {
   return new ForeignTradeCleaningError(code, message);
 }
@@ -171,25 +166,6 @@ function buildWarnings(
   return warnings;
 }
 
-function createDedupeTrieNode(): DedupeTrieNode {
-  return { children: new Map(), terminal: false };
-}
-
-function isDuplicateTuple(root: DedupeTrieNode, values: string[]) {
-  let node = root;
-  for (const value of values) {
-    let child = node.children.get(value);
-    if (!child) {
-      child = createDedupeTrieNode();
-      node.children.set(value, child);
-    }
-    node = child;
-  }
-  if (node.terminal) return true;
-  node.terminal = true;
-  return false;
-}
-
 async function invokeWriterCallback(
   callback: ((values: string[]) => Promise<void> | void) | undefined,
   values: string[],
@@ -241,7 +217,7 @@ async function processForeignTradeCsv(
     let duplicateRowCount = 0;
     let skippedDedupeRowCount = 0;
     const requiredEmptyCounts = Object.fromEntries(REQUIRED_FIELDS.map((field) => [field, 0]));
-    const dedupeTrie = createDedupeTrieNode();
+    const dedupeSignatures = new Set<string>();
 
     try {
       for await (const parsedRecord of parser) {
@@ -278,9 +254,13 @@ async function processForeignTradeCsv(
           const dedupeValues = normalizedRules!.dedupeKeys.map((key) => targetValues[key]);
           if (dedupeValues.some((value) => value === "")) {
             skippedDedupeRowCount += 1;
-          } else if (isDuplicateTuple(dedupeTrie, dedupeValues)) {
-            duplicateRowCount += 1;
-            continue;
+          } else {
+            const signature = JSON.stringify(dedupeValues);
+            if (dedupeSignatures.has(signature)) {
+              duplicateRowCount += 1;
+              continue;
+            }
+            dedupeSignatures.add(signature);
           }
         }
 
