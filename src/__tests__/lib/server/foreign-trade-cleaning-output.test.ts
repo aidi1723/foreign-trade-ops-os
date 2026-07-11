@@ -539,6 +539,19 @@ describe("executeForeignTradeCleaningOutput", () => {
     },
   );
 
+  it("preserves a typed parser failure and cleans only request-owned state", async () => {
+    const sourceFilePath = await writeSource();
+    const before = await readFile(sourceFilePath);
+    await preparePreservedOutputState();
+    vi.spyOn(cleaner, "writeForeignTradeCleanedCsv").mockRejectedValueOnce(
+      new ForeignTradeCleaningError("INVALID_RULES", "The CSV structure is invalid"),
+    );
+
+    await expectCleaningError(execute(sourceFilePath, sha256(before)), "INVALID_RULES");
+
+    await expectPreservedFailureState(sourceFilePath, before);
+  });
+
   it.each([
     ["typed cleaner write", new ForeignTradeCleaningError("WRITE_FAILED", "typed writer failure")],
     ["raw cleaner write", new Error("raw writer failure")],
