@@ -268,7 +268,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
     expect(leadContract).not.toBeNull();
     const contractActions = within(leadContract as HTMLElement);
@@ -406,7 +406,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     ];
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
 
     const history = screen.getByRole("region", { name: "校验历史" });
     const historyView = within(history);
@@ -430,7 +430,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     expect(screen.getByText("还没有字段校验记录")).toBeInTheDocument();
 
     validationRecordMocks.records = [
@@ -468,7 +468,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     expect(screen.getByText("/tmp/leads.csv")).toBeInTheDocument();
     filePathReads = 0;
 
@@ -491,7 +491,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     ];
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.change(screen.getByLabelText("合同筛选"), {
       target: { value: "lead" },
     });
@@ -529,7 +529,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const contractFilter = screen.getByLabelText("合同筛选") as HTMLSelectElement;
     fireEvent.change(contractFilter, { target: { value: "lead" } });
     expect(contractFilter.value).toBe("lead");
@@ -566,14 +566,14 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
   it("distinguishes an empty history from an empty filtered result", () => {
     const emptyView = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     expect(screen.getByText("还没有字段校验记录")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "清空全部校验记录" })).toBeDisabled();
     emptyView.unmount();
 
     validationRecordMocks.records = [buildValidationRecord()];
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.change(screen.getByLabelText("状态筛选"), {
       target: { value: "blocked-path" },
     });
@@ -599,7 +599,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
 
     for (const [status, label, className] of statusCases) {
       const row = screen
@@ -629,7 +629,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     ];
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
 
     const contractFilter = screen.getByLabelText("合同筛选");
     expect(within(contractFilter).getAllByRole("option")).toHaveLength(2);
@@ -655,7 +655,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     ];
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const removeButton = screen.getByRole("button", {
       name: "删除校验记录：remove-this",
     });
@@ -679,7 +679,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     vi.stubGlobal("confirm", confirm);
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const clearButton = screen.getByRole("button", {
       name: "清空全部校验记录",
     });
@@ -716,7 +716,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     ];
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
 
     expect(
       screen.queryByRole("button", { name: "为 clean-record 生成清洗计划" }),
@@ -742,7 +742,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     ];
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const firstConfigure = screen.getByRole("button", { name: "配置清洗：first-record" });
     fireEvent.click(firstConfigure);
 
@@ -767,7 +767,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     vi.stubGlobal("confirm", confirm);
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.click(screen.getByRole("button", { name: "配置清洗：writing-record" }));
     const staleClose = cleaningWorkspaceMocks.props?.onClose;
     act(() => cleaningWorkspaceMocks.props?.onWritingChange(true));
@@ -790,6 +790,83 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     await waitFor(() => expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument());
   });
 
+  it("keeps the selected record snapshot mounted until writing settles after external history removal", async () => {
+    let syncHistory: (() => void) | undefined;
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "writing-snapshot-record", missingRequiredFields: ["country"] }),
+    ];
+    validationRecordMocks.subscribeForeignTradeValidationRecords.mockImplementation(
+      (listener: () => void) => {
+        syncHistory = listener;
+        return validationRecordMocks.unsubscribeForeignTradeValidationRecords;
+      },
+    );
+
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：writing-snapshot-record" }));
+    act(() => cleaningWorkspaceMocks.props?.onWritingChange(true));
+
+    validationRecordMocks.records = [
+      buildValidationRecord({
+        id: "writing-snapshot-record",
+        filePath: "/tmp/updated-source.csv",
+        missingRequiredFields: ["country"],
+        updatedAt: 2,
+      }),
+    ];
+    act(() => syncHistory?.());
+    expect(cleaningWorkspaceMocks.props?.record.filePath).toBe("/tmp/updated-source.csv");
+
+    validationRecordMocks.records = [];
+    act(() => syncHistory?.());
+    expect(screen.getByTestId("cleaning-workspace")).toBeInTheDocument();
+    expect(cleaningWorkspaceMocks.props?.record.filePath).toBe("/tmp/updated-source.csv");
+
+    const settledResult = buildCleaningExecutionResult();
+    const settleWriting = cleaningWorkspaceMocks.props;
+    act(() => {
+      settleWriting?.onWritingChange(false);
+      settleWriting?.onCreated(settledResult);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument();
+      expect(screen.getByRole("heading", { name: "校验历史" })).toHaveFocus();
+    });
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledTimes(1);
+    expect(validationRecordMocks.recordForeignTradeValidationResult).toHaveBeenCalledWith({
+      result: settledResult.validation,
+      source: "artifact",
+      artifactId: "cleaned-lead-table",
+    });
+  });
+
+  it("locks all other tabs during writing and permits navigation after writing settles", () => {
+    validationRecordMocks.records = [
+      buildValidationRecord({ id: "tab-lock-record", extraHeaders: ["legacy_owner"] }),
+    ];
+    render(<ForeignTradeOpsConsoleAppWindow {...props} />);
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("button", { name: "配置清洗：tab-lock-record" }));
+    act(() => cleaningWorkspaceMocks.props?.onWritingChange(true));
+
+    const tabs = screen.getAllByRole("tab");
+    const dataContractsTab = screen.getByRole("tab", { name: "数据合同" });
+    const artifactsTab = screen.getByRole("tab", { name: "产物" });
+    expect(dataContractsTab).toHaveAttribute("aria-selected", "true");
+    expect(dataContractsTab).toBeEnabled();
+    tabs.filter((tab) => tab !== dataContractsTab).forEach((tab) => expect(tab).toBeDisabled());
+    fireEvent.click(artifactsTab);
+    expect(screen.getByTestId("cleaning-workspace")).toBeInTheDocument();
+    expect(dataContractsTab).toHaveAttribute("aria-selected", "true");
+
+    act(() => cleaningWorkspaceMocks.props?.onWritingChange(false));
+    expect(artifactsTab).toBeEnabled();
+    fireEvent.click(artifactsTab);
+    expect(screen.getByRole("heading", { name: "清洗后客户表" })).toBeInTheDocument();
+    expect(artifactsTab).toHaveAttribute("aria-selected", "true");
+  });
+
   it("focuses validation history after deleting the selected cleaning record", async () => {
     let syncHistory: (() => void) | undefined;
     validationRecordMocks.records = [
@@ -809,7 +886,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     });
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.click(screen.getByRole("button", { name: "配置清洗：delete-focus-record" }));
     fireEvent.click(screen.getByRole("button", { name: "删除校验记录：delete-focus-record" }));
 
@@ -838,7 +915,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.click(screen.getByRole("button", { name: "配置清洗：clear-focus-record" }));
     fireEvent.click(screen.getByRole("button", { name: "清空全部校验记录" }));
 
@@ -859,7 +936,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
     await waitFor(() => expect(fetchMock).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.click(screen.getByRole("button", { name: "配置清洗：selected-record" }));
     expect(screen.getByTestId("cleaning-workspace")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "删除校验记录：selected-record" }));
@@ -870,7 +947,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     validationRecordMocks.removeForeignTradeValidationRecord.mockClear();
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThan(2));
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.click(screen.getByRole("button", { name: "配置清洗：selected-record" }));
     expect(screen.getByTestId("cleaning-workspace")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "清空全部校验记录" }));
@@ -887,7 +964,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     vi.stubGlobal("fetch", fetchMock);
     const result = buildCleaningExecutionResult();
     const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.click(screen.getByRole("button", { name: "配置清洗：success-record" }));
 
     await act(async () => cleaningWorkspaceMocks.props?.onCreated(result));
@@ -906,9 +983,14 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     expect(screen.getByRole("status")).toHaveTextContent("已生成清洗产物");
 
     fireEvent.click(screen.getByRole("button", { name: "查看产物" }));
-    expect(screen.getByRole("button", { name: "产物" })).toHaveClass("border-cyan-300");
+    const artifactsTab = screen.getByRole("tab", { name: "产物" });
+    expect(artifactsTab).toHaveClass("border-cyan-300");
+    expect(artifactsTab).toHaveAttribute("aria-selected", "true");
+    expect(artifactsTab).toHaveFocus();
     expect(screen.getByRole("heading", { name: "清洗后客户表" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "校验历史" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
+    expect(screen.queryByTestId("cleaning-workspace")).not.toBeInTheDocument();
     expect(workflowRunMocks.createTask).not.toHaveBeenCalled();
     expect(validationRecordMocks.removeForeignTradeValidationRecord).not.toHaveBeenCalled();
     expect(validationRecordMocks.clearForeignTradeValidationRecords).not.toHaveBeenCalled();
@@ -939,7 +1021,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     const firstSignal = firstArtifactCall?.[1]?.signal;
     expect(firstSignal).toBeInstanceOf(AbortSignal);
 
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.click(screen.getByRole("button", { name: "配置清洗：refresh-record" }));
     await act(async () => cleaningWorkspaceMocks.props?.onCreated(buildCleaningExecutionResult()));
     fireEvent.click(screen.getByRole("button", { name: "查看产物" }));
@@ -966,7 +1048,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     const fetchMock = vi.fn(async (_input?: RequestInfo | URL) => emptyHealthResponse());
     vi.stubGlobal("fetch", fetchMock);
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     fireEvent.click(screen.getByRole("button", { name: "配置清洗：ordered-record" }));
 
     const history = screen.getByRole("region", { name: "校验历史" });
@@ -1014,7 +1096,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     workflowRunMocks.startWorkflowRun.mockClear();
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "执行追踪" }));
+    fireEvent.click(screen.getByRole("tab", { name: "执行追踪" }));
     fireEvent.change(screen.getByLabelText("选择 playbook"), {
       target: { value: "cold-email-campaign-pack" },
     });
@@ -1137,7 +1219,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     workflowRunMocks.createTask.mockClear();
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "审批边界" }));
+    fireEvent.click(screen.getByRole("tab", { name: "审批边界" }));
     const emailApproval =
       screen
         .getByText("sending any email")
@@ -1170,7 +1252,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Playbooks" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Playbooks" }));
     const campaignPlaybook =
       screen
         .getByRole("heading", { name: "开发信活动包" })
@@ -1224,7 +1306,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Recipes" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Recipes" }));
     const osintRecipe =
       screen
         .getByRole("heading", { name: "运行情报官验证脚本" })
@@ -1262,7 +1344,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    fireEvent.click(screen.getByRole("tab", { name: "产物" }));
     const intelligenceArtifact =
       screen
         .getByRole("heading", { name: "客户背调报告" })
@@ -1383,7 +1465,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    fireEvent.click(screen.getByRole("tab", { name: "产物" }));
 
     await waitFor(() => {
       expect(screen.getByText("发现 1 个产物")).toBeInTheDocument();
@@ -1434,7 +1516,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    fireEvent.click(screen.getByRole("tab", { name: "产物" }));
 
     expect(screen.getByText("Lead 客户线索")).toBeInTheDocument();
     expect(screen.getByText("Cleaned Lead 清洗后线索")).toBeInTheDocument();
@@ -1506,7 +1588,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    fireEvent.click(screen.getByRole("tab", { name: "产物" }));
     const inspectButton = await screen.findByRole("button", {
       name: "检查此产物字段：artifacts/leads/sample.csv",
     });
@@ -1570,7 +1652,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const leadContract =
       screen
         .getByRole("heading", { name: "Lead 客户线索" })
@@ -1629,7 +1711,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const leadContract =
       screen
         .getByRole("heading", { name: "Lead 客户线索" })
@@ -1671,7 +1753,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
     expect(leadContract).not.toBeNull();
     const contractActions = within(leadContract as HTMLElement);
@@ -1726,7 +1808,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
     expect(leadContract).not.toBeNull();
     const contractActions = within(leadContract as HTMLElement);
@@ -1769,7 +1851,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       );
 
       render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-      fireEvent.click(screen.getByRole("button", { name: "产物" }));
+      fireEvent.click(screen.getByRole("tab", { name: "产物" }));
       const inspectButton = await screen.findByRole("button", {
         name: "检查此产物字段：artifacts/leads/sample.csv",
       });
@@ -1800,7 +1882,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       );
 
       render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-      fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+      fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
       const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
       expect(leadContract).not.toBeNull();
       const contractActions = within(leadContract as HTMLElement);
@@ -1830,7 +1912,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
       );
 
       render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-      fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+      fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
       const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
       expect(leadContract).not.toBeNull();
       const contractActions = within(leadContract as HTMLElement);
@@ -1862,7 +1944,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
     expect(leadContract).not.toBeNull();
     const contractActions = within(leadContract as HTMLElement);
@@ -1921,7 +2003,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    fireEvent.click(screen.getByRole("tab", { name: "产物" }));
     const firstButton = await screen.findByRole("button", {
       name: "检查此产物字段：artifacts/leads/sample.csv",
     });
@@ -2041,7 +2123,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
     const cleanedLeadContract = screen
       .getByRole("heading", { name: "Cleaned Lead 清洗后线索" })
@@ -2108,7 +2190,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "产物" }));
+    fireEvent.click(screen.getByRole("tab", { name: "产物" }));
     const checkButton = await screen.findByRole("button", {
       name: "检查此产物字段：artifacts/leads/sample.csv",
     });
@@ -2170,7 +2252,7 @@ describe("ForeignTradeOpsConsoleAppWindow", () => {
     );
 
     const view = render(<ForeignTradeOpsConsoleAppWindow {...props} />);
-    fireEvent.click(screen.getByRole("button", { name: "数据合同" }));
+    fireEvent.click(screen.getByRole("tab", { name: "数据合同" }));
     const leadContract = screen.getByRole("heading", { name: "Lead 客户线索" }).closest("article");
     expect(leadContract).not.toBeNull();
     const contractActions = within(leadContract as HTMLElement);

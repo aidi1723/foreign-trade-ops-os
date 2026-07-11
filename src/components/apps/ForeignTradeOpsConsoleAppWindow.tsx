@@ -192,15 +192,22 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   >(() => getForeignTradeValidationRecords());
   const [cleaningRecordId, setCleaningRecordId] = useState<string | null>(null);
   const [cleaningWriting, setCleaningWriting] = useState(false);
-  const cleaningRecord = validationRecords.find((record) => record.id === cleaningRecordId) ?? null;
+  const [cleaningRecordSnapshot, setCleaningRecordSnapshot] = useState<ForeignTradeValidationRecord | null>(null);
+  const currentCleaningRecord = validationRecords.find((record) => record.id === cleaningRecordId) ?? null;
+  const cleaningRecord = currentCleaningRecord ?? (
+    cleaningRecordSnapshot?.id === cleaningRecordId ? cleaningRecordSnapshot : null
+  );
   const appWindowMountedRef = useRef(true);
   const artifactHealthActiveRef = useRef(false);
   const artifactHealthRequestSequenceRef = useRef(0);
   const artifactHealthControllerRef = useRef<AbortController | null>(null);
   const cleaningWritingRef = useRef(false);
   const cleaningRecordIdRef = useRef<string | null>(null);
+  const cleaningRecordSnapshotRef = useRef<ForeignTradeValidationRecord | null>(null);
   const cleaningConfigureOriginRef = useRef<{ recordId: string; element: HTMLButtonElement | null } | null>(null);
   const pendingCleaningFocusRestoreRef = useRef<string | null>(null);
+  const artifactsTabRef = useRef<HTMLButtonElement | null>(null);
+  const focusArtifactsTabRef = useRef(false);
   const { toast, showToast } = useTimedToast(2000);
   const summary = useMemo(
     () => ({
@@ -337,16 +344,31 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
   }, [props.state]);
 
   useEffect(() => {
-    if (!cleaningRecordId || cleaningRecord || cleaningWriting) return;
+    if (!cleaningRecordId || currentCleaningRecord || cleaningWriting) return;
     pendingCleaningFocusRestoreRef.current = cleaningRecordId;
     cleaningRecordIdRef.current = null;
+    cleaningRecordSnapshotRef.current = null;
     setCleaningRecordId(null);
-  }, [cleaningRecord, cleaningRecordId, cleaningWriting]);
+    setCleaningRecordSnapshot(null);
+  }, [cleaningRecordId, cleaningWriting, currentCleaningRecord]);
+
+  useEffect(() => {
+    if (!currentCleaningRecord || currentCleaningRecord.id !== cleaningRecordId) return;
+    if (cleaningRecordSnapshotRef.current === currentCleaningRecord) return;
+    cleaningRecordSnapshotRef.current = currentCleaningRecord;
+    setCleaningRecordSnapshot(currentCleaningRecord);
+  }, [cleaningRecordId, currentCleaningRecord]);
 
   useEffect(() => {
     if (!cleaningRecordId) return;
     document.getElementById("cleaning-workspace-heading")?.focus();
   }, [cleaningRecordId]);
+
+  useEffect(() => {
+    if (activeTab !== "artifacts" || !focusArtifactsTabRef.current) return;
+    focusArtifactsTabRef.current = false;
+    artifactsTabRef.current?.focus();
+  }, [activeTab]);
 
   useEffect(() => {
     if (cleaningRecordId !== null) return;
@@ -524,7 +546,9 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
       element: focusedElement instanceof HTMLButtonElement ? focusedElement : null,
     };
     cleaningRecordIdRef.current = record.id;
+    cleaningRecordSnapshotRef.current = record;
     setCleaningRecordId(record.id);
+    setCleaningRecordSnapshot(record);
   };
 
   const closeCleaning = () => {
@@ -533,7 +557,9 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     if (!recordId) return;
     pendingCleaningFocusRestoreRef.current = recordId;
     cleaningRecordIdRef.current = null;
+    cleaningRecordSnapshotRef.current = null;
     setCleaningRecordId(null);
+    setCleaningRecordSnapshot(null);
   };
 
   const handleCleaningWritingChange = (writing: boolean) => {
@@ -561,6 +587,23 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
     });
     refreshArtifactHealth();
     showToast("已生成清洗产物", "ok");
+  };
+
+  const selectTab = (tabId: TabId) => {
+    if (cleaningWritingRef.current) return;
+    setActiveTab(tabId);
+  };
+
+  const viewCleaningArtifacts = () => {
+    if (cleaningWritingRef.current) return;
+    cleaningRecordIdRef.current = null;
+    cleaningRecordSnapshotRef.current = null;
+    cleaningConfigureOriginRef.current = null;
+    pendingCleaningFocusRestoreRef.current = null;
+    setCleaningRecordId(null);
+    setCleaningRecordSnapshot(null);
+    focusArtifactsTabRef.current = true;
+    selectTab("artifacts");
   };
 
   const copyText = (text: string, successMessage = "已复制到剪贴板") => {
@@ -606,13 +649,19 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
               <SummaryMetric label="Approvals" value={summary.approvals} />
             </div>
           </div>
-          <nav className="mt-5 flex flex-wrap gap-2">
+          <nav aria-label="外贸控制台视图" role="tablist" className="mt-5 flex flex-wrap gap-2">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
+                id={`foreign-trade-tab-${tab.id}`}
+                ref={tab.id === "artifacts" ? artifactsTabRef : undefined}
                 type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`rounded-md border px-3 py-2 text-sm transition ${
+                role="tab"
+                aria-selected={activeTab === tab.id}
+                aria-controls="foreign-trade-tabpanel"
+                disabled={cleaningWriting && activeTab !== tab.id}
+                onClick={() => selectTab(tab.id)}
+                className={`rounded-md border px-3 py-2 text-sm transition disabled:cursor-not-allowed disabled:border-white/10 disabled:bg-white/5 disabled:text-slate-500 ${
                   activeTab === tab.id
                     ? "border-cyan-300 bg-cyan-300/15 text-cyan-50"
                     : "border-white/10 bg-white/5 text-slate-300 hover:border-white/20 hover:bg-white/10"
@@ -624,13 +673,18 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
           </nav>
         </header>
 
-        <main className="min-h-0 flex-1 overflow-auto px-6 py-5">
+        <main
+          id="foreign-trade-tabpanel"
+          role="tabpanel"
+          aria-labelledby={`foreign-trade-tab-${activeTab}`}
+          className="min-h-0 flex-1 overflow-auto px-6 py-5"
+        >
           {activeTab === "console" ? (
             <ConsoleHome
               projectHealthById={projectHealthById}
-              onShowProjects={() => setActiveTab("projects")}
-              onShowWorkflow={() => setActiveTab("overview")}
-              onShowApprovals={() => setActiveTab("approvals")}
+              onShowProjects={() => selectTab("projects")}
+              onShowWorkflow={() => selectTab("overview")}
+              onShowApprovals={() => selectTab("approvals")}
               recentTasks={recentForeignTradeTasks}
               onCopyText={copyText}
               onGeneratePlan={(plan) => {
@@ -646,7 +700,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
                 });
                 showToast("已生成下一步计划，并写入任务中心", "ok");
                 setSelectedPlaybookId(plan.playbookId);
-                setActiveTab("runs");
+                selectTab("runs");
               }}
             />
           ) : null}
@@ -691,7 +745,7 @@ export function ForeignTradeOpsConsoleAppWindow(props: AppWindowProps) {
               onCloseCleaning={closeCleaning}
               onCleaningWritingChange={handleCleaningWritingChange}
               onCleaningOutputCreated={handleCleaningOutputCreated}
-              onViewCleaningArtifacts={() => setActiveTab("artifacts")}
+              onViewCleaningArtifacts={viewCleaningArtifacts}
             />
           ) : null}
         </main>
