@@ -29,7 +29,7 @@
     "test:core-workflows": "node --import ./scripts/register-ts-alias-loader.mjs ./scripts/regression/workflows.mjs",
     "test:publish": "node --import ./scripts/register-ts-alias-loader.mjs ./scripts/regression/publish.mjs",
     "test:stability": "npm run test:core-workflows && npm run test:publish && npm run lint && npm run build",
-    "lint": "eslint .",
+    "lint": "next lint",
     "webhook:dev": "node scripts/webhook-connector/server.mjs",
     "publish-queue:worker": "node scripts/publish-queue-worker.mjs",
     "runtime:doctor": "node scripts/desktop-runtime/doctor.mjs",
