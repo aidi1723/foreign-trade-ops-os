@@ -39,7 +39,7 @@
   "dependencies": {
     "csv-parse": "^7.0.1",
     "csv-stringify": "^6.8.1",
-    "lucide-react": "^0.468.0",
+    "lucide-react": "^1.24.0",
     "next": "15.1.6",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
