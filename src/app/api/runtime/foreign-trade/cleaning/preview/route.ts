@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { foreignTradeCleaningFailureResponse } from "@/app/api/runtime/foreign-trade/cleaning/route-helpers";
+import { foreignTradeCleaningFailureResponse } from "../route-helpers";
 import { rejectUnauthorizedLocalApiRequest } from "@/lib/server/api-security";
 import { ForeignTradeCleaningError } from "@/lib/server/foreign-trade-cleaning-error";
 import {
