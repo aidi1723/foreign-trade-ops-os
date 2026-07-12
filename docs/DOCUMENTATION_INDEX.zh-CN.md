@@ -31,6 +31,7 @@
 
 ## 内部工程与学习
 
+- [外贸全流程项目收尾与接手说明（2026-07-12）](PROJECT_HANDOFF_2026-07-12.zh-CN.md)
 - [外贸工作流 OS 资料对齐文档](FOREIGN_TRADE_WORKFLOW_OS.zh-CN.md)
 - [企业级执行层升级方案](AGENT_EXECUTION_ENTERPRISE_UPGRADE.zh-CN.md)
 - [团队 Memo：如何看待 build-your-own-x](TEAM_MEMO_BUILD_YOUR_OWN_X.zh-CN.md)

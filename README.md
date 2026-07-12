@@ -8,6 +8,12 @@
 
 - [`docs/superpowers/specs/2026-07-09-foreign-trade-ops-console-mvp.md`](docs/superpowers/specs/2026-07-09-foreign-trade-ops-console-mvp.md)
 
+## 项目状态（2026-07-12）
+
+Phase 1-4 已完成并进入暂时收尾状态。当前代码基线、验收结果、已知限制和恢复开发步骤见：
+
+- [`docs/PROJECT_HANDOFF_2026-07-12.zh-CN.md`](docs/PROJECT_HANDOFF_2026-07-12.zh-CN.md)
+
 ---
 
 # AgentCore OS（智枢 OS）原始说明
