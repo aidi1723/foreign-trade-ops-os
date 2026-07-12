@@ -1,8 +1,20 @@
-AgentCore OS
-Copyright 2026 OpenClaw OS Contributors
+Foreign Trade Ops OS
+Copyright 2026 aidi1723 and contributors
 
-This product includes software developed by the AgentCore OS contributors.
+This project as a whole is distributed under the GNU General Public License,
+version 3 only. See LICENSE.
 
-Source code in this repository is licensed under the Apache License 2.0.
+This project includes software derived from AgentCore OS, originally made
+available under the Apache License, Version 2.0. The upstream attribution is:
+
+  AgentCore OS
+  Copyright 2026 OpenClaw OS Contributors
+
+  This product includes software developed by the AgentCore OS contributors.
+
+The Apache License 2.0 text is preserved at LICENSES/Apache-2.0.txt. Upstream
+copyright, patent, trademark, and attribution notices remain in effect for the
+corresponding portions.
+
 Logos, trademarks, and brand assets are not granted under the software license
 unless explicitly stated otherwise.

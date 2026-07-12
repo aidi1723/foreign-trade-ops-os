@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for contributing to **OpenClaw OS**.
+Thanks for contributing to **Foreign Trade Ops OS**.
 
 ## Before you start
 

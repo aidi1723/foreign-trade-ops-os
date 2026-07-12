@@ -1,5 +1,8 @@
 # 外贸工作流 OS
 
+[![CI](https://github.com/aidi1723/foreign-trade-ops-os/actions/workflows/ci.yml/badge.svg)](https://github.com/aidi1723/foreign-trade-ops-os/actions/workflows/ci.yml)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+
 本项目由 AgentCore OS 复制而来，用作外贸全流程工作台的独立开发项目。
 
 第一阶段目标不是重写现有工具，而是在 AgentCore OS 的桌面与工作流框架上，建设一个简单的 `外贸工作流控制台`：把地图采集、客户清洗、情报官、群发工具、GEO、阿里国际站运营等项目编排清楚，先固定流程、项目边界、人工审批点和输出产物，再逐步接入真实执行能力。
@@ -17,9 +20,6 @@ Phase 1-4 已完成并进入暂时收尾状态。当前代码基线、验收结�
 ---
 
 # AgentCore OS（智枢 OS）原始说明
-
-[![CI](https://github.com/aidi1723/agentcore-os/actions/workflows/ci.yml/badge.svg)](https://github.com/aidi1723/agentcore-os/actions/workflows/ci.yml)
-[![License: Apache_2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 AgentCore OS 是一个**本地优先、面向真实工作的 AI 工作底座**。
 它不是只会聊天的单点工具，而是把模型、文件、工具、审批、连接器和工作流资产，放进一个可持续积累的本地工作系统里。
@@ -88,8 +88,8 @@ npm run dev
 当前推荐安装方式只有一种：**命令行安装**。
 
 ```bash
-git clone https://github.com/aidi1723/agentcore-os.git
-cd agentcore-os
+git clone https://github.com/aidi1723/foreign-trade-ops-os.git
+cd foreign-trade-ops-os
 npm install
 npm run dev
 ```
@@ -185,15 +185,17 @@ npm run test:stability
 
 ## 开源协议
 
-AgentCore OS 采用 **Apache License 2.0** 开源。
+外贸工作流 OS 作为一个完整项目按 **GNU General Public License v3.0 only（GPL-3.0-only）** 发布。
 
 请注意：
 
-- **本仓库源代码** 按 Apache-2.0 许可发布
+- **本仓库整体** 按 GPL-3.0-only 许可复制、修改和分发
+- **源自 AgentCore OS 的部分** 最初按 Apache-2.0 提供；上游许可文本与归属声明继续保留
 - **Logo、商标、产品名和品牌资产** 不默认随软件许可证一起授权，除非另有明确说明
 - 第三方依赖仍遵循各自原有许可证
 
 详见：
 
-- [LICENSE](LICENSE)
-- [NOTICE](NOTICE)
+- [GNU GPL v3 正文](LICENSE)
+- [上游 Apache-2.0 正文](LICENSES/Apache-2.0.txt)
+- [归属与来源说明](NOTICE)
